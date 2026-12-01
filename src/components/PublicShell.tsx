@@ -119,7 +119,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-[#E8C547]">Property Market Dispatch</p>
               <h3 className="font-display font-bold text-xl text-white mt-1">
-                Receive verified property drops and new listings across Nigeria
+                Receive verified property drops and new listings across Africa
               </h3>
             </div>
             <form onSubmit={handleNewsletter} className="flex flex-col sm:flex-row gap-2.5 w-full lg:w-auto lg:min-w-[420px]">
@@ -152,11 +152,11 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
           <div className="lg:col-span-1 space-y-3">
             <TremLogo dark />
             <p className="text-xs text-slate-300 leading-relaxed">
-              Nigeria&apos;s verified real estate marketplace connecting property seekers, independent vendors, and CAC/SCUML-accredited agencies across 36 states and FCT Abuja.
+              A global real estate marketplace starting across Africa, connecting property seekers, independent vendors, and verified agencies.
             </p>
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#E8C547]">
               <ShieldCheck className="w-4 h-4" />
-              <span>CAC & SCUML Verified Platform</span>
+              <span>Verified Marketplace Standards</span>
             </div>
             <p className="text-xs text-slate-400">info@therealestatemarketplace.com</p>
           </div>

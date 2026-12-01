@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Building2, CheckCircle2, ClipboardList, CreditCard, LogOut, ShieldCheck, Users, XCircle } from 'lucide-react';
+import { Building2, CheckCircle2, ClipboardList, Clock, CreditCard, LogOut, ShieldCheck, Users, XCircle } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { AuditLogEntry, PaymentOrder, PropertyListing, UserAccount } from '../../shared/types';
+import { getVerificationMeta } from '../../shared/verification';
 import { TremLogo } from '../../components/TremLogo';
+import { PriceDisplay } from '../../components/PriceDisplay';
 
 interface AdminVendorRow {
   id: string;
@@ -12,9 +14,13 @@ interface AdminVendorRow {
   entityType: string;
   email: string;
   phone: string;
+  country?: string;
   rcNumber: string;
   scumlNumber: string;
   verificationStatus: string;
+  verificationNotes?: string;
+  verificationProvider?: string;
+  verificationReference?: string;
   documents: Array<{ id: string; docLabel: string; fileName: string; status: string }>;
 }
 
@@ -42,6 +48,9 @@ export function AdminConsolePage() {
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [orders, setOrders] = useState<Array<PaymentOrder & { business_name?: string }>>([]);
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  const [reviewRefs, setReviewRefs] = useState<Record<string, string>>({});
+  const [vendorActionMsg, setVendorActionMsg] = useState('');
 
   const isAdmin = adminUser?.role === 'admin';
 
@@ -94,14 +103,24 @@ export function AdminConsolePage() {
     }
   };
 
-  const handleVerifyVendor = async (vendorId: string, decision: 'verified' | 'rejected') => {
+  const handleVerifyVendor = async (vendorId: string, decision: 'under_review' | 'verified' | 'rejected') => {
+    const customNote = reviewNotes[vendorId]?.trim();
+    const defaultNote =
+      decision === 'verified'
+        ? 'Approved by TREM Compliance Desk.'
+        : decision === 'under_review'
+        ? 'Compliance officer assigned — accreditation screening in progress.'
+        : 'Additional corporate or identity documentation required.';
     await apiFetch(`/api/admin/vendors/${vendorId}/verify`, {
       method: 'POST',
       body: JSON.stringify({
         decision,
-        notes: decision === 'verified' ? 'Approved by TREM Compliance Desk.' : 'Additional CAC / SCUML documentation required.',
+        notes: customNote || defaultNote,
+        provider: 'manual_review',
+        reference: reviewRefs[vendorId]?.trim() || undefined,
       }),
     });
+    setVendorActionMsg(`Vendor KYC updated to "${getVerificationMeta(decision).label}".`);
     loadAdminData();
   };
 
@@ -236,10 +255,9 @@ export function AdminConsolePage() {
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
             {[
               { label: 'Total Registered Users', val: metrics.usersCount },
-              { label: 'Pending Vendor KYC Reviews', val: metrics.vendorsPending },
+              { label: 'Pending / Review Vendor KYC', val: metrics.vendorsPending },
               { label: 'Pending Listing Moderations', val: metrics.listingsPending },
               { label: 'Published Active Listings', val: metrics.listingsPublished },
-              { label: 'Verified Platform Revenue', val: `₦${metrics.revenueNgn.toLocaleString()}` },
               { label: 'Total Buyer Enquiries', val: metrics.enquiriesCount },
             ].map((m) => (
               <div key={m.label} className="bg-white rounded-lg border border-[#DCE3F0] p-5">
@@ -247,55 +265,101 @@ export function AdminConsolePage() {
                 <div className="font-display font-extrabold text-3xl text-[#0B1B48] mt-1 tabular-nums">{m.val}</div>
               </div>
             ))}
+            <div className="bg-white rounded-lg border border-[#DCE3F0] p-5">
+              <div className="text-xs font-bold text-[#5A6782]">Verified Platform Revenue</div>
+              <PriceDisplay
+                amountNgn={metrics.revenueNgn}
+                className="font-display font-extrabold text-3xl text-[#0B1B48] mt-1"
+                usdClassName="text-xs font-medium text-[#5A6782] mt-1 tabular-nums"
+              />
+            </div>
           </div>
         )}
 
         {tab === 'vendors' && (
-          <div className="bg-white rounded-lg border border-[#DCE3F0] divide-y divide-[#DCE3F0]">
-            {vendors.map((v) => (
-              <div key={v.id} className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-display font-bold text-base">{v.businessName}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                        v.verificationStatus === 'verified'
-                          ? 'bg-[#DCFCE7] text-[#15803D]'
-                          : v.verificationStatus === 'pending'
-                          ? 'bg-[#FEF9C3] text-[#0B1B48]'
-                          : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {v.verificationStatus}
-                    </span>
-                  </div>
-                  <div className="text-xs text-[#5A6782]">
-                    {v.representativeName} ({v.entityType}) · {v.email} · {v.phone}
-                  </div>
-                  <div className="text-xs font-mono text-[#1B3688]">
-                    RC: {v.rcNumber || 'N/A'} · SCUML: {v.scumlNumber || 'N/A'} · Docs: {v.documents.length}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleVerifyVendor(v.id, 'verified')}
-                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-[#16A34A] text-white text-xs font-bold"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Approve KYC</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleVerifyVendor(v.id, 'rejected')}
-                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-red-600 text-white text-xs font-bold"
-                  >
-                    <XCircle className="w-3.5 h-3.5" />
-                    <span>Reject</span>
-                  </button>
-                </div>
+          <div className="space-y-3">
+            {vendorActionMsg && (
+              <div className="p-3 rounded-md bg-[#EEF2FA] border border-[#DCE3F0] text-xs font-bold text-[#0B1B48]">
+                {vendorActionMsg}
               </div>
-            ))}
+            )}
+            <div className="bg-white rounded-lg border border-[#DCE3F0] divide-y divide-[#DCE3F0]">
+              {vendors.map((v) => {
+                const meta = getVerificationMeta(v.verificationStatus);
+                return (
+                  <div key={v.id} className="p-5 flex flex-col gap-4">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-display font-bold text-base">{v.businessName}</span>
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${meta.badgeClass}`}>
+                            {meta.label}
+                          </span>
+                          {v.country && (
+                            <span className="px-2 py-0.5 rounded bg-[#F4F6FA] text-[#5A6782] text-[10px] font-semibold">
+                              {v.country}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-[#5A6782]">
+                          {v.representativeName} ({v.entityType}) · {v.email} · {v.phone}
+                        </div>
+                        <div className="text-xs font-mono text-[#1B3688]">
+                          RC: {v.rcNumber || 'N/A'} · SCUML: {v.scumlNumber || 'N/A'} · Docs: {v.documents.length}
+                          {v.verificationReference ? ` · Ref: ${v.verificationReference}` : ''}
+                        </div>
+                        {v.verificationNotes && (
+                          <div className="text-xs text-[#334155]">Reviewer Note: {v.verificationNotes}</div>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleVerifyVendor(v.id, 'under_review')}
+                          className="inline-flex items-center gap-1 px-3 py-2 rounded-md bg-[#EEF2FA] border border-[#DCE3F0] text-[#1B3688] text-xs font-bold"
+                        >
+                          <Clock className="w-3.5 h-3.5" />
+                          <span>Mark Under Review</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleVerifyVendor(v.id, 'verified')}
+                          className="inline-flex items-center gap-1 px-3.5 py-2 rounded-md bg-[#16A34A] text-white text-xs font-bold"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Approve KYC</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleVerifyVendor(v.id, 'rejected')}
+                          className="inline-flex items-center gap-1 px-3.5 py-2 rounded-md bg-red-600 text-white text-xs font-bold"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Reject</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[#DCE3F0]">
+                      <input
+                        type="text"
+                        value={reviewNotes[v.id] ?? ''}
+                        onChange={(e) => setReviewNotes((prev) => ({ ...prev, [v.id]: e.target.value }))}
+                        placeholder="Compliance note or rejection reason (optional)"
+                        className="sm:col-span-2 px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={reviewRefs[v.id] ?? ''}
+                        onChange={(e) => setReviewRefs((prev) => ({ ...prev, [v.id]: e.target.value }))}
+                        placeholder="Verification / external check ref (optional)"
+                        className="px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -310,8 +374,9 @@ export function AdminConsolePage() {
                     <span className="text-[#5A6782]">by {p.vendorName}</span>
                   </div>
                   <div className="font-display font-bold text-base mt-1">{p.title}</div>
-                  <div className="text-xs text-[#5A6782]">
-                    ₦{p.priceNgn.toLocaleString()} · {p.titleDocType} · {p.city}, {p.state}
+                  <div className="text-xs text-[#5A6782] flex flex-wrap items-center gap-1.5 mt-0.5">
+                    <PriceDisplay amountNgn={p.priceNgn} inlineUsd className="font-semibold text-[#0B1B48]" usdClassName="text-[#5A6782]" />
+                    <span>· {p.titleDocType} · {p.city}, {p.state}{p.country ? `, ${p.country}` : ''}</span>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -398,7 +463,11 @@ export function AdminConsolePage() {
                     <td className="py-3 px-4">{o.business_name}</td>
                     <td className="py-3 px-4 uppercase">{(o as unknown as { order_type: string }).order_type || o.orderType}</td>
                     <td className="py-3 px-4 text-right font-bold tabular-nums">
-                      ₦{Number((o as unknown as { total_ngn: number }).total_ngn ?? o.totalNgn).toLocaleString()}
+                      <PriceDisplay
+                        amountNgn={Number((o as unknown as { total_ngn: number }).total_ngn ?? o.totalNgn)}
+                        className="font-bold text-[#0B1B48]"
+                        usdClassName="text-[11px] font-normal text-[#5A6782] tabular-nums"
+                      />
                     </td>
                     <td className="py-3 px-4 uppercase font-bold">{o.status}</td>
                   </tr>

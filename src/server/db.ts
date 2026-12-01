@@ -56,10 +56,14 @@ export function initDatabase(): void {
       abuja_address TEXT DEFAULT '',
       city TEXT DEFAULT '',
       state TEXT DEFAULT '',
+      country TEXT DEFAULT 'Nigeria',
       bio TEXT DEFAULT '',
       logo_url TEXT DEFAULT '',
-      verification_status TEXT NOT NULL DEFAULT 'unverified' CHECK (verification_status IN ('unverified', 'pending', 'verified', 'rejected')),
+      verification_status TEXT NOT NULL DEFAULT 'unverified' CHECK (verification_status IN ('unverified', 'pending', 'under_review', 'verified', 'rejected')),
       verification_notes TEXT DEFAULT '',
+      verification_provider TEXT DEFAULT 'manual_review',
+      verification_reference TEXT DEFAULT '',
+      verification_updated_at TEXT DEFAULT '',
       avg_response_time TEXT DEFAULT '< 1 hr',
       member_since TEXT DEFAULT '2025',
       rating REAL NOT NULL DEFAULT 4.8,
@@ -125,6 +129,7 @@ export function initDatabase(): void {
       lga TEXT DEFAULT '',
       city TEXT DEFAULT '',
       state TEXT DEFAULT '',
+      country TEXT DEFAULT 'Nigeria',
       latitude REAL NOT NULL DEFAULT 6.4474,
       longitude REAL NOT NULL DEFAULT 3.4731,
       beacon_ref TEXT DEFAULT '',
@@ -141,6 +146,7 @@ export function initDatabase(): void {
       escrow_locked INTEGER NOT NULL DEFAULT 0,
       walk_score INTEGER NOT NULL DEFAULT 85,
       amenities_json TEXT NOT NULL DEFAULT '[]',
+      features_json TEXT NOT NULL DEFAULT '[]',
       images_json TEXT NOT NULL DEFAULT '[]',
       video_url TEXT DEFAULT '',
       health_score INTEGER NOT NULL DEFAULT 80,
@@ -264,7 +270,114 @@ export function initDatabase(): void {
     );
   `);
 
+  runMigrations();
   seedMarketplaceData();
+}
+
+function getColumnNames(tableName: string): Set<string> {
+  const cols = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>;
+  return new Set(cols.map((c) => c.name));
+}
+
+function runMigrations(): void {
+  const propCols = getColumnNames('properties');
+  if (!propCols.has('country')) {
+    db.exec("ALTER TABLE properties ADD COLUMN country TEXT DEFAULT 'Nigeria';");
+  }
+  if (!propCols.has('features_json')) {
+    db.exec("ALTER TABLE properties ADD COLUMN features_json TEXT NOT NULL DEFAULT '[]';");
+  }
+
+  const vendorTableMeta = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'vendor_profiles'")
+    .get() as { sql?: string } | undefined;
+
+  if (vendorTableMeta?.sql && !vendorTableMeta.sql.includes("'under_review'")) {
+    const existingCols = getColumnNames('vendor_profiles');
+    const colOrDefault = (col: string, fallback: string) =>
+      existingCols.has(col) ? `COALESCE(${col}, ${fallback})` : fallback;
+
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN');
+    try {
+      db.exec(`
+        CREATE TABLE vendor_profiles_new (
+          id TEXT PRIMARY KEY,
+          user_id TEXT UNIQUE NOT NULL,
+          entity_type TEXT NOT NULL CHECK (entity_type IN ('vendor', 'agency')),
+          business_name TEXT NOT NULL,
+          slug TEXT UNIQUE NOT NULL,
+          representative_name TEXT NOT NULL,
+          representative_role TEXT NOT NULL DEFAULT 'Principal Broker',
+          rc_number TEXT DEFAULT '',
+          tin_number TEXT DEFAULT '',
+          scuml_number TEXT DEFAULT '',
+          redan_number TEXT DEFAULT '',
+          lasrera_license TEXT DEFAULT '',
+          address TEXT DEFAULT '',
+          abuja_address TEXT DEFAULT '',
+          city TEXT DEFAULT '',
+          state TEXT DEFAULT '',
+          country TEXT DEFAULT 'Nigeria',
+          bio TEXT DEFAULT '',
+          logo_url TEXT DEFAULT '',
+          verification_status TEXT NOT NULL DEFAULT 'unverified' CHECK (verification_status IN ('unverified', 'pending', 'under_review', 'verified', 'rejected')),
+          verification_notes TEXT DEFAULT '',
+          verification_provider TEXT DEFAULT 'manual_review',
+          verification_reference TEXT DEFAULT '',
+          verification_updated_at TEXT DEFAULT '',
+          avg_response_time TEXT DEFAULT '< 1 hr',
+          member_since TEXT DEFAULT '2025',
+          rating REAL NOT NULL DEFAULT 4.8,
+          review_count INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+      `);
+      db.exec(`
+        INSERT INTO vendor_profiles_new (
+          id, user_id, entity_type, business_name, slug, representative_name, representative_role,
+          rc_number, tin_number, scuml_number, redan_number, lasrera_license,
+          address, abuja_address, city, state, country, bio, logo_url,
+          verification_status, verification_notes, verification_provider, verification_reference, verification_updated_at,
+          avg_response_time, member_since, rating, review_count, created_at
+        )
+        SELECT
+          id, user_id, entity_type, business_name, slug, representative_name, representative_role,
+          rc_number, tin_number, scuml_number, redan_number, lasrera_license,
+          address, abuja_address, city, state, ${colOrDefault('country', "'Nigeria'")}, bio, logo_url,
+          verification_status, verification_notes,
+          ${colOrDefault('verification_provider', "'manual_review'")},
+          ${colOrDefault('verification_reference', "''")},
+          ${colOrDefault('verification_updated_at', "''")},
+          avg_response_time, member_since, rating, review_count, created_at
+        FROM vendor_profiles;
+      `);
+      db.exec('DROP TABLE vendor_profiles;');
+      db.exec('ALTER TABLE vendor_profiles_new RENAME TO vendor_profiles;');
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+    return;
+  }
+
+  const vendorCols = getColumnNames('vendor_profiles');
+  if (!vendorCols.has('country')) {
+    db.exec("ALTER TABLE vendor_profiles ADD COLUMN country TEXT DEFAULT 'Nigeria';");
+  }
+  if (!vendorCols.has('verification_provider')) {
+    db.exec("ALTER TABLE vendor_profiles ADD COLUMN verification_provider TEXT DEFAULT 'manual_review';");
+  }
+  if (!vendorCols.has('verification_reference')) {
+    db.exec("ALTER TABLE vendor_profiles ADD COLUMN verification_reference TEXT DEFAULT '';");
+  }
+  if (!vendorCols.has('verification_updated_at')) {
+    db.exec("ALTER TABLE vendor_profiles ADD COLUMN verification_updated_at TEXT DEFAULT '';");
+  }
 }
 
 function seedMarketplaceData(): void {

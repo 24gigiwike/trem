@@ -80,7 +80,7 @@ export function AuthGatewayPage() {
         <div className="max-w-[1160px] mx-auto px-4 sm:px-6 py-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div>
             <div className="inline-block border-l-2 border-[#E8C547] pl-2.5 text-[#E8C547] text-[10px] font-bold uppercase tracking-wider mb-2">
-              Nigerian Real Estate Portal · 36 States & FCT Abuja
+              Africa-Focused Real Estate Portal · Global Access
             </div>
             <h1 className="font-display font-extrabold text-3xl sm:text-4xl">Welcome to TREM</h1>
             <p className="text-sm text-slate-300 mt-1 max-w-xl">
@@ -182,13 +182,13 @@ export function AuthGatewayPage() {
                   </div>
                   <h3 className="font-display font-bold text-lg text-[#0B1B48]">Independent Vendor & Landlord</h3>
                   <p className="text-xs text-[#5A6782] mt-1.5 leading-relaxed">
-                    Enlist personal titles, manage prospective buyers directly, reach active buyers across Nigeria, and promote priority properties.
+                    Enlist personal titles, manage prospective buyers directly, reach active buyers across Africa and the diaspora, and promote priority properties.
                   </p>
                   <div className="mt-4 pt-4 border-t border-[#DCE3F0] space-y-2 text-xs text-[#334155]">
                     <div className="font-bold text-[10px] uppercase tracking-wider text-[#1B3688]">Account Privileges</div>
                     <div className="flex items-center gap-2"><CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0" /><span>Standard Package (Up to 5 active properties)</span></div>
                     <div className="flex items-center gap-2"><CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0" /><span>Direct WhatsApp & portal lead routing</span></div>
-                    <div className="flex items-center gap-2"><CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0" /><span>Individual Vendor listing & promotion tools</span></div>
+                    <div className="flex items-center gap-2"><CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0" /><span>Starts Unverified · KYC review unlocks verified badge</span></div>
                   </div>
                 </div>
                 <button
@@ -228,7 +228,7 @@ export function AuthGatewayPage() {
                     <div className="font-bold text-[10px] uppercase tracking-wider text-[#E8C547]">Agency Privileges</div>
                     <div className="flex items-center gap-2"><CheckCircle2 className="w-3.5 h-3.5 text-[#E8C547] shrink-0" /><span>Premium Package (Unlimited property listings)</span></div>
                     <div className="flex items-center gap-2"><CheckCircle2 className="w-3.5 h-3.5 text-[#E8C547] shrink-0" /><span>Branded Public Agency microsite & team agents</span></div>
-                    <div className="flex items-center gap-2"><CheckCircle2 className="w-3.5 h-3.5 text-[#E8C547] shrink-0" /><span>SCUML & CAC compliance portfolio</span></div>
+                    <div className="flex items-center gap-2"><CheckCircle2 className="w-3.5 h-3.5 text-[#E8C547] shrink-0" /><span>KYC & compliance portfolio (badge awarded after review)</span></div>
                   </div>
                 </div>
                 <button

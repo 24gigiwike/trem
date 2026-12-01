@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   Bath,
@@ -8,26 +9,35 @@ import {
   Calendar,
   Car,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Compass,
   Cpu,
+  ExternalLink,
   MapPin,
   Maximize2,
   MessageCircle,
   Phone,
+  Play,
   Share2,
+  Sparkles,
+  Wrench,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import type { PropertyListing } from '../../shared/types';
-import { formatMoney } from '../../shared/commercial';
+import type { PropertyListing, VerificationStatus } from '../../shared/types';
+import { splitPropertyFeatures } from '../../shared/features';
+import { getVerificationMeta } from '../../shared/verification';
 import { createEnquiryLocal, getLocalPropertyDetail } from '../../lib/localStore';
 import { SafeImage } from '../../components/SafeImage';
 import { PropertyCard } from '../../components/PropertyCard';
+import { PriceDisplay } from '../../components/PriceDisplay';
 
 interface VendorMeta {
   id: string;
   businessName: string;
   slug: string;
   verified: boolean;
+  verificationStatus?: VerificationStatus;
   rcNumber: string;
   memberSince: string;
   avgResponseTime: string;
@@ -74,7 +84,9 @@ export function PropertyDetailPage() {
 
     setLoading(true);
     setError('');
-    apiFetch<{ property: PropertyListing; vendor: VendorMeta; similar: PropertyListing[] }>(`/api/public/properties/${idOrRef}`)
+    apiFetch<{ property: PropertyListing; vendor: VendorMeta; similar: PropertyListing[] }>(
+      `/api/public/properties/${idOrRef}`
+    )
       .then((res) => {
         setProperty(res.property);
         setVendor(res.vendor);
@@ -147,7 +159,10 @@ export function PropertyDetailPage() {
       <div className="max-w-[900px] mx-auto px-4 py-16 text-center">
         <h1 className="font-display font-bold text-2xl text-[#0B1B48]">Property Not Found</h1>
         <p className="text-sm text-[#5A6782] mt-2">{error || 'This asset may have been archived.'}</p>
-        <Link to="/explore" className="inline-flex items-center gap-2 mt-5 px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold">
+        <Link
+          to="/explore"
+          className="inline-flex items-center gap-2 mt-5 px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold"
+        >
           <ArrowLeft className="w-4 h-4" />
           <span>Back to Explore</span>
         </Link>
@@ -156,6 +171,21 @@ export function PropertyDetailPage() {
   }
 
   const isSaved = savedIds.includes(property.id);
+  const { infrastructure, amenities } = splitPropertyFeatures(property.features, property.amenities);
+  const vendorMeta = getVerificationMeta(
+    vendor.verificationStatus || (vendor.verified ? 'verified' : 'unverified')
+  );
+  const totalImages = property.images.length;
+  const currentImg = property.images[activeImage] || property.images[0];
+
+  const locationDisplay = [
+    property.address,
+    property.country && !property.address.toLowerCase().includes(property.country.toLowerCase())
+      ? property.country
+      : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
 
   return (
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-6 sm:py-8">
@@ -202,20 +232,20 @@ export function PropertyDetailPage() {
           </h1>
           <p className="text-sm text-[#5A6782] mt-1.5 flex items-center gap-1.5">
             <MapPin className="w-4 h-4 text-[#1B3688] shrink-0" />
-            <span>{property.address}</span>
+            <span>{locationDisplay}</span>
           </p>
         </div>
 
         <div className="lg:text-right shrink-0">
           <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A6782]">Direct Vendor Valuation</span>
-          <div className="font-display font-extrabold text-3xl text-[#0B1B48] tabular-nums">
-            {formatMoney(property.priceNgn)}
-            {property.priceUnit && property.priceUnit !== 'Outright' && (
-              <span className="text-sm font-normal text-[#5A6782] ml-1">/ {property.priceUnit}</span>
-            )}
-          </div>
+          <PriceDisplay
+            amountNgn={property.priceNgn}
+            suffix={property.priceUnit && property.priceUnit !== 'Outright' ? ` / ${property.priceUnit}` : ''}
+            className="font-display font-extrabold text-3xl text-[#0B1B48]"
+            usdClassName="text-xs font-semibold text-[#1B3688] mt-0.5"
+          />
           <div className="text-xs text-[#5A6782] mt-0.5">
-            {property.priceUnit === 'Outright' ? 'Outright Purchase Valuation' : 'Listed Nigerian Naira Rate'}
+            {property.priceUnit === 'Outright' ? 'Outright Purchase Valuation (NGN Primary)' : 'Listed Nigerian Naira Rate'}
           </div>
         </div>
       </div>
@@ -224,30 +254,65 @@ export function PropertyDetailPage() {
         <div className="lg:col-span-8 space-y-6">
           <div className="bg-white rounded-lg border border-[#DCE3F0] p-3">
             <div className="relative aspect-[16/10] rounded-md overflow-hidden bg-[#0B1B48]">
-              <SafeImage
-                src={property.images[activeImage] || property.images[0]}
-                alt={`${property.title} view ${activeImage + 1}`}
-                className="w-full h-full object-cover"
-              />
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={currentImg + activeImage}
+                  initial={{ opacity: 0.35 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0.35 }}
+                  transition={{ duration: 0.22, ease: 'easeOut' }}
+                  className="w-full h-full"
+                >
+                  <SafeImage
+                    src={currentImg}
+                    alt={`${property.title} view ${activeImage + 1}`}
+                    loading="eager"
+                    className="w-full h-full object-cover"
+                  />
+                </motion.div>
+              </AnimatePresence>
+
               {property.isFeatured && (
                 <span className="absolute top-3 left-3 px-2.5 py-1 rounded bg-[#E8C547] text-[#0B1B48] text-[11px] font-bold uppercase">
                   Featured Asset
                 </span>
               )}
+
+              {totalImages > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setActiveImage((prev) => (prev - 1 + totalImages) % totalImages)}
+                    aria-label="Previous photo"
+                    className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-md bg-[#071336]/75 hover:bg-[#071336] text-white flex items-center justify-center border border-white/20 transition-colors"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveImage((prev) => (prev + 1) % totalImages)}
+                    aria-label="Next photo"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-md bg-[#071336]/75 hover:bg-[#071336] text-white flex items-center justify-center border border-white/20 transition-colors"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </>
+              )}
+
               <span className="absolute bottom-3 right-3 px-2.5 py-1 rounded bg-[#071336]/85 text-white text-xs font-mono tabular-nums">
-                {activeImage + 1} / {property.images.length} Photos
+                {activeImage + 1} / {totalImages} Photos
               </span>
             </div>
 
-            {property.images.length > 1 && (
+            {totalImages > 1 && (
               <div className="grid grid-cols-4 sm:grid-cols-5 gap-2.5 mt-3">
                 {property.images.map((img, idx) => (
                   <button
                     key={img + idx}
                     type="button"
                     onClick={() => setActiveImage(idx)}
-                    className={`aspect-[16/10] rounded-md overflow-hidden border-2 transition-opacity ${
-                      activeImage === idx ? 'border-[#0B1B48]' : 'border-transparent opacity-75 hover:opacity-100'
+                    className={`aspect-[16/10] rounded-md overflow-hidden border-2 transition-all ${
+                      activeImage === idx ? 'border-[#0B1B48] scale-[1.01]' : 'border-transparent opacity-75 hover:opacity-100'
                     }`}
                   >
                     <SafeImage src={img} alt={`Thumbnail ${idx + 1}`} className="w-full h-full object-cover" />
@@ -257,14 +322,38 @@ export function PropertyDetailPage() {
             )}
           </div>
 
+          {property.videoUrl && (
+            <div className="bg-[#0B1B48] text-white rounded-lg border border-[#1B3688] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-md bg-[#E8C547] text-[#0B1B48] flex items-center justify-center shrink-0">
+                  <Play className="w-4 h-4 fill-current" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#E8C547]">Virtual Tour Available</span>
+                  <h2 className="font-display font-bold text-base">Property Video Walkthrough</h2>
+                  <p className="text-xs text-slate-300 mt-0.5 truncate max-w-md">{property.videoUrl}</p>
+                </div>
+              </div>
+              <a
+                href={property.videoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#E8C547] hover:bg-[#D9B330] text-[#0B1B48] text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
+              >
+                <span>Open Walkthrough</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          )}
+
           <div className="bg-white rounded-lg border border-[#DCE3F0] p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#DCE3F0]">
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#1B3688]">TREM Certified Authenticity</span>
-                <h2 className="font-display font-bold text-lg text-[#0B1B48]">Government Title & SCUML Verification</h2>
+                <h2 className="font-display font-bold text-lg text-[#0B1B48]">Government Title & Registry Verification</h2>
               </div>
               <span className="px-2.5 py-1 rounded-md bg-[#DCFCE7] text-[#15803D] text-xs font-bold">
-                State Registry Confirmed
+                Registry File Recorded
               </span>
             </div>
 
@@ -283,8 +372,8 @@ export function PropertyDetailPage() {
               </div>
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A6782]">Compliance Standard</span>
-                <div className="font-display font-bold text-sm text-[#0B1B48] mt-1">SCUML / AML Certified</div>
-                <div className="text-xs text-[#5A6782] mt-0.5">EFCC & NFIU Anti-Fraud Cleared</div>
+                <div className="font-display font-bold text-sm text-[#0B1B48] mt-1">AML / Due Diligence</div>
+                <div className="text-xs text-[#5A6782] mt-0.5">SCUML & Anti-Fraud Screened</div>
               </div>
             </div>
 
@@ -333,26 +422,63 @@ export function PropertyDetailPage() {
             </div>
           </div>
 
-          <div className="bg-white rounded-lg border border-[#DCE3F0] p-5 sm:p-6 space-y-4">
-            <h2 className="font-display font-bold text-lg text-[#0B1B48]">Executive Property Overview</h2>
-            <p className="text-sm text-[#334155] leading-relaxed whitespace-pre-line">{property.description}</p>
+          <div className="bg-white rounded-lg border border-[#DCE3F0] p-5 sm:p-6 space-y-5">
+            <div>
+              <h2 className="font-display font-bold text-lg text-[#0B1B48] mb-2">Executive Property Overview</h2>
+              <p className="text-sm text-[#334155] leading-relaxed whitespace-pre-line">{property.description}</p>
+            </div>
 
-            {property.amenities.length > 0 && (
-              <div className="pt-4 border-t border-[#DCE3F0]">
-                <span className="block text-[11px] font-bold uppercase tracking-wider text-[#5A6782] mb-2.5">
-                  Integrated Infrastructure & Amenities
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  {property.amenities.map((am) => (
-                    <span
-                      key={am}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-xs font-semibold text-[#0B1B48]"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A]" />
-                      <span>{am}</span>
-                    </span>
-                  ))}
-                </div>
+            {(infrastructure.length > 0 || amenities.length > 0) && (
+              <div className="pt-4 border-t border-[#DCE3F0] grid grid-cols-1 md:grid-cols-2 gap-5">
+                {infrastructure.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">
+                      <Wrench className="w-3.5 h-3.5" />
+                      <span>Infrastructure & Utilities ({infrastructure.length})</span>
+                    </div>
+                    <div className="space-y-2">
+                      {infrastructure.map((item) => (
+                        <div
+                          key={item.id + item.name}
+                          className="p-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]"
+                        >
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0B1B48]">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+                            <span>{item.name}</span>
+                          </div>
+                          {item.description && (
+                            <p className="text-[11px] text-[#5A6782] mt-1 pl-5">{item.description}</p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {amenities.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Amenities & Lifestyle Features ({amenities.length})</span>
+                    </div>
+                    <div className="space-y-2">
+                      {amenities.map((item) => (
+                        <div
+                          key={item.id + item.name}
+                          className="p-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]"
+                        >
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0B1B48]">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+                            <span>{item.name}</span>
+                          </div>
+                          {item.description && (
+                            <p className="text-[11px] text-[#5A6782] mt-1 pl-5">{item.description}</p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -367,11 +493,17 @@ export function PropertyDetailPage() {
                 className="w-12 h-12 rounded-md object-cover border border-[#DCE3F0]"
               />
               <div className="min-w-0">
-                <Link to={`/agencies/${vendor.slug}`} className="font-display font-bold text-base text-[#0B1B48] hover:underline block truncate">
+                <Link
+                  to={`/agencies/${vendor.slug}`}
+                  className="font-display font-bold text-base text-[#0B1B48] hover:underline block truncate"
+                >
                   {vendor.businessName}
                 </Link>
-                <div className="text-[11px] font-semibold text-[#16A34A]">
-                  {vendor.verified ? 'Verified Partner' : 'Registered Vendor'} · {vendor.rcNumber || 'TREM Member'}
+                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${vendorMeta.badgeClass}`}>
+                    {vendorMeta.shortLabel}
+                  </span>
+                  {vendor.rcNumber && <span className="text-[11px] text-[#5A6782] font-mono">{vendor.rcNumber}</span>}
                 </div>
               </div>
             </div>

@@ -22,6 +22,8 @@ import {
   PROMOTION_PACKAGES,
   SUBSCRIPTION_PLANS,
 } from '../shared/commercial.ts';
+import { EXCHANGE_RATE_CONFIG, getConfiguredNgnPerUsd } from '../shared/currency.ts';
+import { normalizeFeaturesList } from '../shared/features.ts';
 
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
 if (!fs.existsSync(UPLOADS_DIR)) {
@@ -128,6 +130,17 @@ function createNotification(userId: string, title: string, body: string, link = 
 }
 
 function mapPropertyRow(row: Record<string, unknown>) {
+  const amenities = JSON.parse(String(row.amenities_json || '[]')) as string[];
+  const rawFeatures = JSON.parse(String(row.features_json || '[]')) as Array<{
+    id: string;
+    name: string;
+    category: 'infrastructure' | 'amenity';
+    description?: string;
+    isCustom?: boolean;
+  }>;
+  const features = normalizeFeaturesList(rawFeatures, amenities);
+  const syncedAmenities = features.length > 0 ? features.map((f) => f.name) : amenities;
+
   return {
     id: String(row.id),
     refCode: String(row.ref_code),
@@ -135,6 +148,9 @@ function mapPropertyRow(row: Record<string, unknown>) {
     vendorName: row.vendor_name ? String(row.vendor_name) : undefined,
     vendorSlug: row.vendor_slug ? String(row.vendor_slug) : undefined,
     vendorVerified: row.vendor_verification_status === 'verified',
+    vendorVerificationStatus: row.vendor_verification_status
+      ? String(row.vendor_verification_status)
+      : undefined,
     vendorRating: row.vendor_rating !== undefined ? Number(row.vendor_rating) : undefined,
     vendorPhone: row.vendor_phone ? String(row.vendor_phone) : undefined,
     title: String(row.title),
@@ -150,6 +166,7 @@ function mapPropertyRow(row: Record<string, unknown>) {
     lga: String(row.lga || ''),
     city: String(row.city || ''),
     state: String(row.state || ''),
+    country: String(row.country || 'Nigeria'),
     latitude: Number(row.latitude),
     longitude: Number(row.longitude),
     beaconRef: String(row.beacon_ref || ''),
@@ -164,7 +181,8 @@ function mapPropertyRow(row: Record<string, unknown>) {
     bureauFileNo: String(row.bureau_file_no || ''),
     scumlCleared: Boolean(row.scuml_cleared),
     walkScore: Number(row.walk_score),
-    amenities: JSON.parse(String(row.amenities_json || '[]')) as string[],
+    amenities: syncedAmenities,
+    features,
     images: JSON.parse(String(row.images_json || '[]')) as string[],
     videoUrl: String(row.video_url || ''),
     healthScore: Number(row.health_score),
@@ -213,6 +231,13 @@ export function createApiRouter() {
     res.json({ ok: true, service: 'trem-marketplace-api', timestamp: new Date().toISOString() });
   });
 
+  router.get('/public/exchange-rate', (_req, res) => {
+    res.json({
+      ngnPerUsd: getConfiguredNgnPerUsd(),
+      source: EXCHANGE_RATE_CONFIG.source,
+    });
+  });
+
   // ==========================================
   // AUTHENTICATION & ROLE ONBOARDING
   // ==========================================
@@ -229,6 +254,7 @@ export function createApiRouter() {
     address: z.string().trim().max(200).optional(),
     city: z.string().trim().max(80).optional(),
     state: z.string().trim().max(80).optional(),
+    country: z.string().trim().max(80).optional(),
   });
 
   router.post('/auth/register', (req, res) => {
@@ -264,8 +290,8 @@ export function createApiRouter() {
       db.prepare(
         `INSERT INTO vendor_profiles (
           id, user_id, entity_type, business_name, slug, representative_name, representative_role,
-          address, city, state, bio, verification_status, member_since, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unverified', ?, ?)`
+          address, city, state, country, bio, verification_status, verification_provider, member_since, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unverified', 'manual_review', ?, ?)`
       ).run(
         vendorId,
         userId,
@@ -277,6 +303,7 @@ export function createApiRouter() {
         data.address || '',
         data.city || 'Lagos',
         data.state || 'Lagos',
+        data.country || 'Nigeria',
         `${bizName} — Registered TREM ${data.role === 'agency' ? 'real estate brokerage' : 'independent vendor'}.`,
         String(new Date().getFullYear()),
         now
@@ -598,10 +625,14 @@ export function createApiRouter() {
             abujaAddress: String(vendorRow.abuja_address || ''),
             city: String(vendorRow.city || ''),
             state: String(vendorRow.state || ''),
+            country: String(vendorRow.country || 'Nigeria'),
             bio: String(vendorRow.bio || ''),
             logoUrl: String(vendorRow.logo_url || ''),
             verificationStatus: String(vendorRow.verification_status),
             verificationNotes: String(vendorRow.verification_notes || ''),
+            verificationProvider: String(vendorRow.verification_provider || 'manual_review'),
+            verificationReference: String(vendorRow.verification_reference || ''),
+            verificationUpdatedAt: String(vendorRow.verification_updated_at || ''),
             avgResponseTime: String(vendorRow.avg_response_time || '< 1 hr'),
             memberSince: String(vendorRow.member_since || '2025'),
             rating: Number(vendorRow.rating || 4.8),
@@ -656,10 +687,10 @@ export function createApiRouter() {
 
     if (q) {
       where.push(
-        '(LOWER(p.title) LIKE ? OR LOWER(p.address) LIKE ? OR LOWER(p.corridor) LIKE ? OR LOWER(p.city) LIKE ? OR LOWER(p.state) LIKE ? OR LOWER(p.ref_code) LIKE ?)'
+        '(LOWER(p.title) LIKE ? OR LOWER(p.address) LIKE ? OR LOWER(p.corridor) LIKE ? OR LOWER(p.city) LIKE ? OR LOWER(p.state) LIKE ? OR LOWER(p.country) LIKE ? OR LOWER(p.ref_code) LIKE ?)'
       );
       const pattern = `%${q}%`;
-      params.push(pattern, pattern, pattern, pattern, pattern, pattern);
+      params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern);
     }
     if (category && category !== 'all') {
       where.push('p.category = ?');
@@ -820,6 +851,7 @@ export function createApiRouter() {
         slug: String(r.slug),
         city: String(r.city || ''),
         state: String(r.state || ''),
+        country: String(r.country || 'Nigeria'),
         rcNumber: String(r.rc_number || ''),
         verificationStatus: String(r.verification_status),
         logoUrl: String(r.logo_url || ''),
@@ -878,6 +910,7 @@ export function createApiRouter() {
         abujaAddress: String(vendor.abuja_address || ''),
         city: String(vendor.city || ''),
         state: String(vendor.state || ''),
+        country: String(vendor.country || 'Nigeria'),
         bio: String(vendor.bio || ''),
         logoUrl: String(vendor.logo_url || ''),
         verificationStatus: String(vendor.verification_status),
@@ -1158,6 +1191,14 @@ export function createApiRouter() {
     res.json({ properties: rows.map(mapPropertyRow) });
   });
 
+  const propertyFeatureSchema = z.object({
+    id: z.string().trim().min(1).max(80),
+    name: z.string().trim().min(1).max(120),
+    category: z.enum(['infrastructure', 'amenity']),
+    description: z.string().trim().max(240).optional(),
+    isCustom: z.boolean().optional(),
+  });
+
   const propertyWriteSchema = z.object({
     title: z.string().trim().min(5).max(160),
     purpose: z.enum(['buy', 'rent', 'lease', 'land_banking', 'buy_build', 'jv']).default('buy'),
@@ -1171,6 +1212,7 @@ export function createApiRouter() {
     lga: z.string().trim().max(80).default(''),
     city: z.string().trim().max(80).default('Lagos'),
     state: z.string().trim().max(80).default('Lagos'),
+    country: z.string().trim().max(80).default('Nigeria'),
     latitude: z.number().default(6.4474),
     longitude: z.number().default(3.4731),
     beaconRef: z.string().trim().max(80).default(''),
@@ -1184,6 +1226,7 @@ export function createApiRouter() {
     surveyPlanNo: z.string().trim().max(100).default(''),
     bureauFileNo: z.string().trim().max(100).default(''),
     amenities: z.array(z.string()).default([]),
+    features: z.array(propertyFeatureSchema).optional(),
     images: z.array(z.string()).default([]),
     videoUrl: z.string().trim().max(300).default(''),
     submitForReview: z.boolean().default(false),
@@ -1247,16 +1290,19 @@ export function createApiRouter() {
     const status = data.submitForReview ? 'pending_review' : 'draft';
     const safeImages =
       data.images.length > 0 ? data.images : ['/src/assets/images/prop_lekki_villa_1795687716839.jpg'];
+    const normalizedFeatures = normalizeFeaturesList(data.features, data.amenities);
+    const syncedAmenities =
+      normalizedFeatures.length > 0 ? normalizedFeatures.map((f) => f.name) : data.amenities;
 
     db.prepare(
       `INSERT INTO properties (
         id, ref_code, vendor_id, title, slug, purpose, category, subcategory, description,
-        price_ngn, price_usd, price_unit, address, corridor, lga, city, state,
+        price_ngn, price_usd, price_unit, address, corridor, lga, city, state, country,
         latitude, longitude, beacon_ref, bedrooms, bathrooms, area_sqm, garage_bays, year_built,
         smart_iot, title_doc_type, survey_plan_no, bureau_file_no, scuml_cleared, escrow_locked,
-        walk_score, amenities_json, images_json, video_url, health_score, status,
+        walk_score, amenities_json, features_json, images_json, video_url, health_score, status,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 84, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 84, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       refCode,
@@ -1274,6 +1320,7 @@ export function createApiRouter() {
       data.lga,
       data.city,
       data.state,
+      data.country || 'Nigeria',
       data.latitude,
       data.longitude,
       data.beaconRef,
@@ -1286,7 +1333,8 @@ export function createApiRouter() {
       data.titleDocType,
       data.surveyPlanNo,
       data.bureauFileNo,
-      JSON.stringify(data.amenities),
+      JSON.stringify(syncedAmenities),
+      JSON.stringify(normalizedFeatures),
       JSON.stringify(safeImages),
       data.videoUrl,
       healthScore,
@@ -1334,6 +1382,14 @@ export function createApiRouter() {
       nextStatus = 'pending_review';
     }
 
+    const normalizedFeatures =
+      d.features !== undefined
+        ? normalizeFeaturesList(d.features, d.amenities || [])
+        : d.amenities !== undefined
+          ? normalizeFeaturesList(undefined, d.amenities)
+          : null;
+    const syncedAmenities = normalizedFeatures ? normalizedFeatures.map((f) => f.name) : d.amenities ?? null;
+
     db.prepare(
       `UPDATE properties SET
         title = COALESCE(?, title),
@@ -1348,6 +1404,7 @@ export function createApiRouter() {
         lga = COALESCE(?, lga),
         city = COALESCE(?, city),
         state = COALESCE(?, state),
+        country = COALESCE(?, country),
         latitude = COALESCE(?, latitude),
         longitude = COALESCE(?, longitude),
         beacon_ref = COALESCE(?, beacon_ref),
@@ -1361,6 +1418,7 @@ export function createApiRouter() {
         survey_plan_no = COALESCE(?, survey_plan_no),
         bureau_file_no = COALESCE(?, bureau_file_no),
         amenities_json = COALESCE(?, amenities_json),
+        features_json = COALESCE(?, features_json),
         images_json = COALESCE(?, images_json),
         video_url = COALESCE(?, video_url),
         status = ?,
@@ -1379,6 +1437,7 @@ export function createApiRouter() {
       d.lga ?? null,
       d.city ?? null,
       d.state ?? null,
+      d.country ?? null,
       d.latitude ?? null,
       d.longitude ?? null,
       d.beaconRef ?? null,
@@ -1391,7 +1450,8 @@ export function createApiRouter() {
       d.titleDocType ?? null,
       d.surveyPlanNo ?? null,
       d.bureauFileNo ?? null,
-      d.amenities ? JSON.stringify(d.amenities) : null,
+      syncedAmenities ? JSON.stringify(syncedAmenities) : null,
+      normalizedFeatures ? JSON.stringify(normalizedFeatures) : null,
       d.images ? JSON.stringify(d.images) : null,
       d.videoUrl ?? null,
       nextStatus,
@@ -1517,6 +1577,9 @@ export function createApiRouter() {
     res.json({
       verificationStatus: String(vendor.verification_status),
       verificationNotes: String(vendor.verification_notes || ''),
+      verificationProvider: String(vendor.verification_provider || 'manual_review'),
+      verificationReference: String(vendor.verification_reference || ''),
+      verificationUpdatedAt: String(vendor.verification_updated_at || ''),
       rcNumber: String(vendor.rc_number || ''),
       tinNumber: String(vendor.tin_number || ''),
       scumlNumber: String(vendor.scuml_number || ''),
@@ -1571,9 +1634,12 @@ export function createApiRouter() {
        SET rc_number = COALESCE(NULLIF(?, ''), rc_number),
            tin_number = COALESCE(NULLIF(?, ''), tin_number),
            scuml_number = COALESCE(NULLIF(?, ''), scuml_number),
-           verification_status = 'pending'
+           verification_status = 'pending',
+           verification_notes = 'KYC documents submitted and awaiting compliance review.',
+           verification_provider = COALESCE(NULLIF(verification_provider, ''), 'manual_review'),
+           verification_updated_at = ?
        WHERE id = ?`
-    ).run(d.rcNumber || '', d.tinNumber || '', d.scumlNumber || '', vendorId);
+    ).run(d.rcNumber || '', d.tinNumber || '', d.scumlNumber || '', now, vendorId);
 
     const insertDoc = db.prepare(
       `INSERT INTO kyc_documents (id, vendor_id, doc_type, doc_label, file_name, file_url, status, created_at)
@@ -1600,6 +1666,7 @@ export function createApiRouter() {
       abujaAddress: z.string().trim().max(200).optional(),
       city: z.string().trim().max(80).optional(),
       state: z.string().trim().max(80).optional(),
+      country: z.string().trim().max(80).optional(),
       bio: z.string().trim().max(2000).optional(),
       logoUrl: z.string().trim().max(300).optional(),
     });
@@ -1618,6 +1685,7 @@ export function createApiRouter() {
         abuja_address = COALESCE(?, abuja_address),
         city = COALESCE(?, city),
         state = COALESCE(?, state),
+        country = COALESCE(?, country),
         bio = COALESCE(?, bio),
         logo_url = COALESCE(?, logo_url)
        WHERE id = ?`
@@ -1629,6 +1697,7 @@ export function createApiRouter() {
       d.abujaAddress ?? null,
       d.city ?? null,
       d.state ?? null,
+      d.country ?? null,
       d.bio ?? null,
       d.logoUrl ?? null,
       String(vendor.id)
@@ -2097,7 +2166,11 @@ export function createApiRouter() {
 
   router.get('/admin/overview', requireAuth, requireRoles('admin'), (_req, res) => {
     const usersCount = (db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number }).c;
-    const vendorsPending = (db.prepare("SELECT COUNT(*) as c FROM vendor_profiles WHERE verification_status = 'pending'").get() as { c: number }).c;
+    const vendorsPending = (
+      db
+        .prepare("SELECT COUNT(*) as c FROM vendor_profiles WHERE verification_status IN ('pending', 'under_review')")
+        .get() as { c: number }
+    ).c;
     const listingsPending = (db.prepare("SELECT COUNT(*) as c FROM properties WHERE status = 'pending_review'").get() as { c: number }).c;
     const listingsPublished = (db.prepare("SELECT COUNT(*) as c FROM properties WHERE status = 'published'").get() as { c: number }).c;
     const revenueNgn = (db.prepare("SELECT COALESCE(SUM(total_ngn), 0) as s FROM payment_orders WHERE status = 'verified'").get() as { s: number }).s;
@@ -2156,7 +2229,14 @@ export function createApiRouter() {
         `SELECT v.*, u.email, u.phone
          FROM vendor_profiles v
          JOIN users u ON u.id = v.user_id
-         ORDER BY v.verification_status = 'pending' DESC, v.created_at DESC`
+         ORDER BY CASE v.verification_status
+                    WHEN 'pending' THEN 0
+                    WHEN 'under_review' THEN 1
+                    WHEN 'unverified' THEN 2
+                    WHEN 'rejected' THEN 3
+                    ELSE 4
+                  END ASC,
+                  v.created_at DESC`
       )
       .all() as Record<string, unknown>[];
 
@@ -2171,11 +2251,15 @@ export function createApiRouter() {
         representativeName: String(v.representative_name),
         email: String(v.email),
         phone: String(v.phone),
+        country: String(v.country || 'Nigeria'),
         rcNumber: String(v.rc_number || ''),
         tinNumber: String(v.tin_number || ''),
         scumlNumber: String(v.scuml_number || ''),
         verificationStatus: String(v.verification_status),
         verificationNotes: String(v.verification_notes || ''),
+        verificationProvider: String(v.verification_provider || 'manual_review'),
+        verificationReference: String(v.verification_reference || ''),
+        verificationUpdatedAt: String(v.verification_updated_at || ''),
         documents: docs
           .filter((d) => String(d.vendor_id) === String(v.id))
           .map((d) => ({
@@ -2192,8 +2276,10 @@ export function createApiRouter() {
 
   router.post('/admin/vendors/:vendorId/verify', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
     const schema = z.object({
-      decision: z.enum(['verified', 'rejected']),
+      decision: z.enum(['under_review', 'verified', 'rejected']),
       notes: z.string().trim().max(400).default(''),
+      provider: z.string().trim().max(80).optional(),
+      reference: z.string().trim().max(120).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -2208,21 +2294,47 @@ export function createApiRouter() {
       return;
     }
 
-    db.prepare('UPDATE vendor_profiles SET verification_status = ?, verification_notes = ? WHERE id = ?').run(
+    const now = new Date().toISOString();
+    const docStatus =
+      parsed.data.decision === 'verified'
+        ? 'approved'
+        : parsed.data.decision === 'rejected'
+          ? 'rejected'
+          : 'pending';
+
+    db.prepare(
+      `UPDATE vendor_profiles
+       SET verification_status = ?,
+           verification_notes = ?,
+           verification_provider = COALESCE(?, verification_provider),
+           verification_reference = COALESCE(?, verification_reference),
+           verification_updated_at = ?
+       WHERE id = ?`
+    ).run(
       parsed.data.decision,
       parsed.data.notes,
+      parsed.data.provider ?? null,
+      parsed.data.reference ?? null,
+      now,
       vendor.id
     );
     db.prepare('UPDATE kyc_documents SET status = ?, reviewer_note = ? WHERE vendor_id = ?').run(
-      parsed.data.decision === 'verified' ? 'approved' : 'rejected',
+      docStatus,
       parsed.data.notes,
       vendor.id
     );
 
+    const notifTitle =
+      parsed.data.decision === 'verified'
+        ? 'Vendor Verification Approved'
+        : parsed.data.decision === 'under_review'
+          ? 'KYC Verification Under Review'
+          : 'Verification Update Required';
+
     createNotification(
       vendor.user_id,
-      parsed.data.decision === 'verified' ? 'Vendor Verification Approved' : 'Verification Update Required',
-      parsed.data.notes || `Your verification status for ${vendor.business_name} is now ${parsed.data.decision}.`,
+      notifTitle,
+      parsed.data.notes || `Your verification status for ${vendor.business_name} is now ${parsed.data.decision.replace('_', ' ')}.`,
       '/vendor/kyc'
     );
     writeAuditLog(
@@ -2233,7 +2345,11 @@ export function createApiRouter() {
       vendor.id,
       parsed.data.notes
     );
-    res.json({ updated: true, verificationStatus: parsed.data.decision });
+    res.json({
+      updated: true,
+      verificationStatus: parsed.data.decision,
+      verificationUpdatedAt: now,
+    });
   });
 
   router.get('/admin/listings', requireAuth, requireRoles('admin'), (_req, res) => {

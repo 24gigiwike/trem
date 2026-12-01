@@ -11,6 +11,7 @@ import {
 } from '../../lib/localStore';
 import { PortalShell } from '../../components/PortalShell';
 import { SafeImage } from '../../components/SafeImage';
+import { PriceDisplay } from '../../components/PriceDisplay';
 
 export function VendorPropertiesPage() {
   const { vendorProfile } = useApp();
@@ -55,8 +56,8 @@ export function VendorPropertiesPage() {
 
   const exportCsv = () => {
     const rows = [
-      ['RefCode', 'Title', 'Category', 'State', 'PriceNGN', 'Status', 'Views'],
-      ...properties.map((p) => [p.refCode, `"${p.title.replace(/"/g, '""')}"`, p.category, p.state, p.priceNgn, p.status, p.viewsCount]),
+      ['RefCode', 'Title', 'Category', 'State', 'Country', 'PriceNGN', 'Status', 'Views'],
+      ...properties.map((p) => [p.refCode, `"${p.title.replace(/"/g, '""')}"`, p.category, p.state, p.country || 'Nigeria', p.priceNgn, p.status, p.viewsCount]),
     ];
     const blob = new Blob([rows.map((r) => r.join(',')).join('\n')], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -236,7 +237,9 @@ export function VendorPropertiesPage() {
                       )}
                     </div>
                     <h3 className="font-display font-bold text-base text-[#0B1B48] truncate mt-1">{prop.title}</h3>
-                    <p className="text-xs text-[#5A6782] truncate">{prop.address}</p>
+                    <p className="text-xs text-[#5A6782] truncate">
+                      {prop.address}{prop.country && prop.country !== 'Nigeria' ? `, ${prop.country}` : ''}
+                    </p>
                     {prop.moderationNote && (
                       <p className="text-[11px] text-amber-700 mt-1">Moderation Note: {prop.moderationNote}</p>
                     )}
@@ -245,10 +248,12 @@ export function VendorPropertiesPage() {
 
                 <div className="flex flex-wrap items-center justify-between lg:justify-end gap-5 shrink-0">
                   <div className="text-left lg:text-right">
-                    <div className="font-display font-extrabold text-base text-[#0B1B48] tabular-nums">
-                      {formatMoney(prop.priceNgn)}
-                    </div>
-                    <div className="text-[11px] text-[#5A6782] tabular-nums">
+                    <PriceDisplay
+                      amountNgn={prop.priceNgn}
+                      className="font-display font-extrabold text-base text-[#0B1B48]"
+                      usdClassName="text-[11px] font-medium text-[#5A6782] tabular-nums"
+                    />
+                    <div className="text-[11px] text-[#5A6782] tabular-nums mt-0.5">
                       {prop.viewsCount.toLocaleString()} views · {prop.inquiriesCount || 0} inquiries
                     </div>
                   </div>

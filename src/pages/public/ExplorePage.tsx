@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import { Filter, LayoutGrid, List, Search, ShieldCheck, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { PropertyListing } from '../../shared/types';
@@ -208,10 +209,10 @@ export function ExplorePage() {
       <div className="bg-white rounded-lg border border-[#DCE3F0] p-5 sm:p-6 mb-6">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Verified Nigerian Property Directory</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">African & Global Property Directory</span>
             <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-[#0B1B48] mt-1">Explore Properties</h1>
             <p className="text-xs sm:text-sm text-[#5A6782] mt-1">
-              Browse verified residential, commercial, land banking, and buy-and-build assets from accredited agencies and vendors.
+              Browse verified residential, commercial, land banking, and buy-and-build assets across Africa from accredited agencies and vendors.
             </p>
           </div>
           <div className="flex items-center gap-1 bg-[#F4F6FA] p-1 rounded-md border border-[#DCE3F0] self-start">
@@ -265,7 +266,7 @@ export function ExplorePage() {
               type="text"
               value={draftQuery}
               onChange={(e) => setDraftQuery(e.target.value)}
-              placeholder="Search location, corridor, title, or Ref ID (e.g. Lekki, TRM-LOS-7842)..."
+              placeholder="Search city, country, corridor, title, or Ref ID (e.g. Lekki, Nigeria, TRM-LOS-7842)..."
               className="w-full pl-10 pr-4 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm focus:outline-none focus:border-[#0B1B48]"
             />
           </div>
@@ -384,7 +385,7 @@ export function ExplorePage() {
                 Are you a Property Owner, Developer, or Licensed Realtor?
               </h2>
               <p className="text-xs text-slate-300 mt-1.5 max-w-xl">
-                Enlist your residential, commercial, or land assets directly on TREM and connect with verified buyers and corporate investors across Nigeria.
+                Enlist your residential, commercial, or land assets directly on TREM and connect with verified buyers and corporate investors across Africa.
               </p>
             </div>
             <div className="flex flex-wrap gap-3 shrink-0">
@@ -399,26 +400,40 @@ export function ExplorePage() {
         </div>
       </div>
 
-      {mobileFiltersOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex justify-end lg:hidden">
-          <div className="w-full max-w-sm bg-[#F4F6FA] h-full overflow-y-auto p-4">
-            <div className="flex items-center justify-between mb-3">
-              <span className="font-display font-bold text-base">Filter Properties</span>
-              <button type="button" onClick={() => setMobileFiltersOpen(false)} className="p-2 rounded-md bg-white border border-[#DCE3F0]">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            {FilterPanel}
-            <button
-              type="button"
-              onClick={() => setMobileFiltersOpen(false)}
-              className="mt-4 w-full py-3 rounded-md bg-[#0B1B48] text-white text-xs font-bold"
+      <AnimatePresence>
+        {mobileFiltersOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 z-50 bg-black/50 flex justify-end lg:hidden"
+          >
+            <motion.div
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ duration: 0.22, ease: 'easeOut' }}
+              className="w-full max-w-sm bg-[#F4F6FA] h-full overflow-y-auto p-4"
             >
-              Show {total} Properties
-            </button>
-          </div>
-        </div>
-      )}
+              <div className="flex items-center justify-between mb-3">
+                <span className="font-display font-bold text-base">Filter Properties</span>
+                <button type="button" onClick={() => setMobileFiltersOpen(false)} className="p-2 rounded-md bg-white border border-[#DCE3F0]">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {FilterPanel}
+              <button
+                type="button"
+                onClick={() => setMobileFiltersOpen(false)}
+                className="mt-4 w-full py-3 rounded-md bg-[#0B1B48] text-white text-xs font-bold"
+              >
+                Show {total} Properties
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

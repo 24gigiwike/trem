@@ -3,10 +3,12 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, Building2, Eye, Megaphone, MessageSquare, PlusCircle, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { EnquiryRecord, PropertyListing, SubscriptionRecord, VendorProfile } from '../../shared/types';
-import { formatMoney, PROMOTION_PACKAGES } from '../../shared/commercial';
+import { PROMOTION_PACKAGES } from '../../shared/commercial';
+import { getVerificationMeta } from '../../shared/verification';
 import { getVendorOverviewLocal, updateVendorEnquiryStatusLocal } from '../../lib/localStore';
 import { PortalShell } from '../../components/PortalShell';
 import { SafeImage } from '../../components/SafeImage';
+import { PriceDisplay } from '../../components/PriceDisplay';
 
 interface VendorOverviewData {
   vendor: VendorProfile;
@@ -48,6 +50,7 @@ export function VendorOverviewPage() {
   };
 
   const verStatus = vendorProfile?.verificationStatus || 'unverified';
+  const verMeta = getVerificationMeta(verStatus);
 
   return (
     <PortalShell title="Overview">
@@ -64,20 +67,30 @@ export function VendorOverviewPage() {
         <div className="space-y-6">
           {/* Verification / Onboarding Alert */}
           {verStatus !== 'verified' && (
-            <div className="p-4 rounded-lg bg-[#FEF9C3] border border-[#E8C547] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div
+              className={`p-4 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                verStatus === 'rejected'
+                  ? 'bg-red-50 border-red-200'
+                  : verStatus === 'under_review'
+                  ? 'bg-[#EEF2FA] border-[#1B3688]/25'
+                  : 'bg-[#FEF9C3] border-[#E8C547]'
+              }`}
+            >
               <div className="flex items-start gap-2.5">
                 <ShieldAlert className="w-5 h-5 text-[#0B1B48] shrink-0 mt-0.5" />
                 <div>
-                  <div className="font-display font-bold text-sm text-[#0B1B48]">
-                    {verStatus === 'pending' ? 'KYC & CAC Verification Under Review' : 'Complete KYC Verification to Publish Listings'}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-display font-bold text-sm text-[#0B1B48]">
+                      Account Status: {verMeta.label}
+                    </span>
                   </div>
-                  <p className="text-xs text-[#334155]">
-                    You can draft listings immediately, but publishing requires approved KYC credentials and an active subscription.
+                  <p className="text-xs text-[#334155] mt-0.5">
+                    {vendorProfile?.verificationNotes || verMeta.description}
                   </p>
                 </div>
               </div>
               <Link to="/vendor/kyc" className="px-4 py-2 rounded-md bg-[#0B1B48] text-white text-xs font-bold whitespace-nowrap">
-                {verStatus === 'pending' ? 'View KYC Status' : 'Upload KYC Documents'}
+                {verMeta.actionLabel}
               </Link>
             </div>
           )}
@@ -139,10 +152,12 @@ export function VendorOverviewPage() {
                 <span>PUBLISHED PORTFOLIO</span>
                 <ShieldCheck className="w-4 h-4 text-[#16A34A]" />
               </div>
-              <div className="font-display font-extrabold text-2xl sm:text-3xl text-[#0B1B48] mt-2 tabular-nums">
-                {formatMoney(data.stats.totalPortfolioNgn)}
-              </div>
-              <div className="text-[11px] text-[#5A6782] mt-2">Active listed valuation</div>
+              <PriceDisplay
+                amountNgn={data.stats.totalPortfolioNgn}
+                className="font-display font-extrabold text-2xl sm:text-3xl text-[#0B1B48] mt-2"
+                usdClassName="text-[11px] font-medium text-[#5A6782] mt-0.5 tabular-nums"
+              />
+              <div className="text-[11px] text-[#5A6782] mt-1">Active listed valuation</div>
             </div>
 
             <div className="bg-white rounded-lg border border-[#DCE3F0] p-4 sm:p-5">
@@ -295,7 +310,7 @@ export function VendorOverviewPage() {
                   <span className="font-display font-bold text-sm text-[#0B1B48]">Listing Booster</span>
                   <span className="text-[11px] font-bold text-[#16A34A]">+340% Traffic</span>
                 </div>
-                <p className="text-xs text-[#5A6782]">Boost visibility across top Nigerian city and state property searches.</p>
+                <p className="text-xs text-[#5A6782]">Boost visibility across key African city markets and global diaspora property searches.</p>
                 <div className="divide-y divide-[#DCE3F0] border-y border-[#DCE3F0]">
                   {(['promo_1w', 'promo_2w', 'promo_1m'] as const).map((code) => {
                     const pkg = PROMOTION_PACKAGES[code];
@@ -305,8 +320,12 @@ export function VendorOverviewPage() {
                           <div className="font-bold text-[#0B1B48]">{pkg.name}</div>
                           <div className="text-[11px] text-[#5A6782]">{pkg.durationLabel}</div>
                         </div>
-                        <div className="text-right font-display font-bold text-[#0B1B48] tabular-nums">
-                          ₦{pkg.priceNgn.toLocaleString()}
+                        <div className="text-right">
+                          <PriceDisplay
+                            amountNgn={pkg.priceNgn}
+                            className="font-display font-bold text-[#0B1B48]"
+                            usdClassName="text-[10px] font-medium text-[#5A6782] tabular-nums"
+                          />
                         </div>
                       </div>
                     );

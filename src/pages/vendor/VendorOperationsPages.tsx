@@ -14,7 +14,9 @@ import {
   updateVendorProfileLocal,
 } from '../../lib/localStore';
 import type { AgencyTeamMember, EnquiryRecord, KycDocument, PaymentOrder, SubscriptionRecord } from '../../shared/types';
+import { getVerificationMeta } from '../../shared/verification';
 import { PortalShell } from '../../components/PortalShell';
+import { PriceDisplay } from '../../components/PriceDisplay';
 
 export function VendorLeadsPage() {
   const { vendorProfile } = useApp();
@@ -44,7 +46,7 @@ export function VendorLeadsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="font-display font-extrabold text-2xl text-[#0B1B48]">Leads & Inspection Bookings</h1>
-            <p className="text-xs text-[#5A6782]">Manage incoming buyer enquiries and inspection requests across Nigeria.</p>
+            <p className="text-xs text-[#5A6782]">Manage incoming buyer enquiries and inspection requests across Africa and the diaspora.</p>
           </div>
           <div className="flex gap-1.5">
             {['all', 'new', 'responded', 'scheduled', 'closed'].map((s) => (
@@ -174,7 +176,13 @@ export function VendorBillingPage() {
                       <td className="py-3 px-4 font-mono font-bold text-[#0B1B48]">{o.reference}</td>
                       <td className="py-3 px-4 capitalize">{o.orderType}</td>
                       <td className="py-3 px-4 capitalize">{o.paymentMethod.replace('_', ' ')}</td>
-                      <td className="py-3 px-4 text-right font-bold tabular-nums">₦{o.totalNgn.toLocaleString()}</td>
+                      <td className="py-3 px-4 text-right font-bold tabular-nums">
+                        <PriceDisplay
+                          amountNgn={o.totalNgn}
+                          className="font-bold text-[#0B1B48]"
+                          usdClassName="text-[11px] font-normal text-[#5A6782] tabular-nums"
+                        />
+                      </td>
                       <td className="py-3 px-4">
                         <span
                           className={`px-2 py-0.5 rounded font-bold uppercase text-[10px] ${
@@ -201,6 +209,9 @@ export function VendorKycPage() {
   const { vendorProfile, refreshSession } = useApp();
   const [status, setStatus] = useState('unverified');
   const [notes, setNotes] = useState('');
+  const [provider, setProvider] = useState('manual_review');
+  const [reference, setReference] = useState('');
+  const [updatedAt, setUpdatedAt] = useState('');
   const [rcNumber, setRcNumber] = useState('');
   const [tinNumber, setTinNumber] = useState('');
   const [scumlNumber, setScumlNumber] = useState('');
@@ -213,6 +224,9 @@ export function VendorKycPage() {
     const res = getVendorKycLocal(vendorProfile.id);
     setStatus(res.verificationStatus);
     setNotes(res.verificationNotes);
+    setProvider(res.verificationProvider || 'manual_review');
+    setReference(res.verificationReference || '');
+    setUpdatedAt(res.verificationUpdatedAt || '');
     setRcNumber(res.rcNumber);
     setTinNumber(res.tinNumber);
     setScumlNumber(res.scumlNumber);
@@ -221,7 +235,7 @@ export function VendorKycPage() {
 
   useEffect(() => {
     load();
-  }, [vendorProfile?.id]);
+  }, [vendorProfile?.id, vendorProfile?.verificationStatus]);
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>, docType: 'representative_id' | 'cac_cert' | 'scuml_cert', docLabel: string) => {
     const file = e.target.files?.[0];
@@ -240,26 +254,29 @@ export function VendorKycPage() {
     if (!vendorProfile) return;
     submitVendorKycLocal(vendorProfile.id, { rcNumber, tinNumber, scumlNumber, documents: pendingDocs });
     setPendingDocs([]);
-    setMsg('Verification documents saved in your local vendor workspace.');
+    setMsg('Verification documents submitted and queued as Pending Verification for compliance review.');
     await refreshSession();
     load();
   };
 
+  const statusMeta = getVerificationMeta(status);
+
   return (
     <PortalShell title="Verification & KYC">
       <div className="space-y-6">
-        <div className="bg-white rounded-lg border border-[#DCE3F0] p-6 flex flex-wrap items-center justify-between gap-4">
-          <div>
+        <div className="bg-white rounded-lg border border-[#DCE3F0] p-6 flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Accreditation Status</span>
-            <h1 className="font-display font-extrabold text-2xl text-[#0B1B48] mt-1 capitalize">{status}</h1>
-            {notes && <p className="text-xs text-[#5A6782] mt-1">{notes}</p>}
+            <h1 className="font-display font-extrabold text-2xl text-[#0B1B48] mt-1">{statusMeta.label}</h1>
+            <p className="text-xs text-[#5A6782]">{notes || statusMeta.description}</p>
+            <div className="text-[11px] text-[#5A6782] pt-1">
+              Review Channel: <span className="font-semibold text-[#0B1B48]">{provider === 'manual_review' ? 'Manual Compliance Review' : provider}</span>
+              {reference ? ` · Ref: ${reference}` : ''}
+              {updatedAt ? ` · Updated ${new Date(updatedAt).toLocaleDateString()}` : ''}
+            </div>
           </div>
-          <span
-            className={`px-3.5 py-1.5 rounded-md text-xs font-bold uppercase ${
-              status === 'verified' ? 'bg-[#DCFCE7] text-[#15803D]' : status === 'pending' ? 'bg-[#FEF9C3] text-[#0B1B48]' : 'bg-slate-100 text-slate-600'
-            }`}
-          >
-            {status}
+          <span className={`px-3.5 py-1.5 rounded-md text-xs font-bold uppercase ${statusMeta.badgeClass}`}>
+            {statusMeta.shortLabel}
           </span>
         </div>
 
@@ -336,6 +353,7 @@ export function VendorSettingsPage() {
   const isAgency = vendorProfile?.entityType === 'agency';
   const [businessName, setBusinessName] = useState(vendorProfile?.businessName || '');
   const [address, setAddress] = useState(vendorProfile?.address || '');
+  const [country, setCountry] = useState(vendorProfile?.country || 'Nigeria');
   const [abujaAddress, setAbujaAddress] = useState(vendorProfile?.abujaAddress || '');
   const [bio, setBio] = useState(vendorProfile?.bio || '');
   const [savedMsg, setSavedMsg] = useState('');
@@ -355,6 +373,7 @@ export function VendorSettingsPage() {
     if (vendorProfile) {
       setBusinessName(vendorProfile.businessName || '');
       setAddress(vendorProfile.address || '');
+      setCountry(vendorProfile.country || 'Nigeria');
       setAbujaAddress(vendorProfile.abujaAddress || '');
       setBio(vendorProfile.bio || '');
       loadTeam();
@@ -364,7 +383,7 @@ export function VendorSettingsPage() {
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!vendorProfile) return;
-    updateVendorProfileLocal(vendorProfile.id, { businessName, address, abujaAddress, bio });
+    updateVendorProfileLocal(vendorProfile.id, { businessName, address, country: country.trim() || 'Nigeria', abujaAddress, bio });
     await refreshSession();
     setSavedMsg(`${isAgency ? 'Agency' : 'Vendor'} profile updated.`);
   };
@@ -398,7 +417,7 @@ export function VendorSettingsPage() {
           <h1 className="font-display font-extrabold text-xl text-[#0B1B48]">
             {isAgency ? 'Agency & Microsite Profile' : 'Vendor Profile & Contact Info'}
           </h1>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-bold mb-1">Business Name</label>
               <input type="text" value={businessName} onChange={(e) => setBusinessName(e.target.value)} className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
@@ -406,6 +425,10 @@ export function VendorSettingsPage() {
             <div>
               <label className="block text-xs font-bold mb-1">Head Office Address</label>
               <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold mb-1">Primary Country</label>
+              <input type="text" value={country} onChange={(e) => setCountry(e.target.value)} className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
             </div>
           </div>
           <div>

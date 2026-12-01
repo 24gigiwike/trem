@@ -5,10 +5,12 @@ interface SafeImageProps {
   src?: string;
   alt: string;
   className?: string;
+  loading?: 'lazy' | 'eager';
 }
 
-export function SafeImage({ src, alt, className = '' }: SafeImageProps) {
+export function SafeImage({ src, alt, className = '', loading = 'lazy' }: SafeImageProps) {
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   if (!src || failed) {
     return (
@@ -27,9 +29,12 @@ export function SafeImage({ src, alt, className = '' }: SafeImageProps) {
     <img
       src={src}
       alt={alt}
+      loading={loading}
+      decoding="async"
       referrerPolicy="no-referrer"
+      onLoad={() => setLoaded(true)}
       onError={() => setFailed(true)}
-      className={className}
+      className={`transition-opacity duration-300 ${loaded ? 'opacity-100' : 'opacity-90'} ${className}`}
     />
   );
 }

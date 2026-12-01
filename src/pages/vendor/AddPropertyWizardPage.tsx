@@ -1,11 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, CheckCircle2, ImagePlus, Save, ShieldCheck, Trash2, UploadCloud } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, ImagePlus, Pencil, Plus, Save, ShieldCheck, Trash2, UploadCloud } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import type { PropertyCategory, PropertyPurpose } from '../../shared/types';
+import type { FeatureCategory, PropertyCategory, PropertyFeatureItem, PropertyPurpose } from '../../shared/types';
+import {
+  CORE_INFRASTRUCTURE_PRESETS,
+  PROPERTY_AMENITY_PRESETS,
+  normalizeFeaturesList,
+  splitPropertyFeatures,
+} from '../../shared/features';
 import { getVendorPropertyByIdLocal, saveVendorPropertyLocal } from '../../lib/localStore';
 import { PortalShell } from '../../components/PortalShell';
 import { SafeImage } from '../../components/SafeImage';
+import { PriceDisplay } from '../../components/PriceDisplay';
 
 const WIZARD_STEPS = [
   'Classification',
@@ -30,15 +37,17 @@ const CURATED_GALLERY_ASSETS = [
   '/src/assets/images/prop_owerri_buybuild_1795687718799.jpg',
 ];
 
-const AMENITY_OPTIONS = [
-  '15kVA Lithium Hybrid Solar System',
-  '24/7 Manned Estate Security',
-  'Industrial Water Filtration Plant',
-  'Smart Biometric Access',
-  'Swimming Pool & Sun Deck',
-  'Interlocked Paved Roads',
-  'Private Cinema Lounge',
-  'Boys Quarters (BQ)',
+const COUNTRY_SUGGESTIONS = [
+  'Nigeria',
+  'Ghana',
+  'Kenya',
+  'South Africa',
+  'Rwanda',
+  'Egypt',
+  'Morocco',
+  'United Kingdom',
+  'United States',
+  'United Arab Emirates',
 ];
 
 export function AddPropertyWizardPage() {
@@ -65,6 +74,7 @@ export function AddPropertyWizardPage() {
   const [lga, setLga] = useState('Eti-Osa');
   const [city, setCity] = useState('Lagos');
   const [state, setState] = useState('Lagos');
+  const [country, setCountry] = useState('Nigeria');
   const [latitude, setLatitude] = useState(6.4474);
   const [longitude, setLongitude] = useState(3.4731);
   const [beaconRef, setBeaconRef] = useState('SC/LA/2026/LK-001');
@@ -82,7 +92,16 @@ export function AddPropertyWizardPage() {
   const [titleDocType, setTitleDocType] = useState('Certificate of Occupancy (C of O)');
   const [surveyPlanNo, setSurveyPlanNo] = useState('');
   const [bureauFileNo, setBureauFileNo] = useState('');
-  const [amenities, setAmenities] = useState<string[]>(['24/7 Manned Estate Security', 'Interlocked Paved Roads']);
+  const [features, setFeatures] = useState<PropertyFeatureItem[]>(() =>
+    normalizeFeaturesList(undefined, ['24/7 Power Supply', 'Interlocked Paved Roads', '24/7 Armed Estate Security'])
+  );
+
+  // Custom infrastructure / amenity builder state
+  const [customCategory, setCustomCategory] = useState<FeatureCategory>('infrastructure');
+  const [customName, setCustomName] = useState('');
+  const [customDescription, setCustomDescription] = useState('');
+  const [editingFeatureId, setEditingFeatureId] = useState<string | null>(null);
+  const [featureError, setFeatureError] = useState('');
 
   const [images, setImages] = useState<string[]>([CURATED_GALLERY_ASSETS[0]]);
   const [videoUrl, setVideoUrl] = useState('');
@@ -101,6 +120,7 @@ export function AddPropertyWizardPage() {
     setLga(p.lga);
     setCity(p.city);
     setState(p.state);
+    setCountry(p.country || 'Nigeria');
     setLatitude(p.latitude);
     setLongitude(p.longitude);
     setBeaconRef(p.beaconRef);
@@ -115,7 +135,7 @@ export function AddPropertyWizardPage() {
     setTitleDocType(p.titleDocType);
     setSurveyPlanNo(p.surveyPlanNo);
     setBureauFileNo(p.bureauFileNo);
-    setAmenities(p.amenities);
+    setFeatures(normalizeFeaturesList(p.features, p.amenities));
     setImages(p.images);
     setVideoUrl(p.videoUrl);
   }, [editId]);
@@ -152,8 +172,88 @@ export function AddPropertyWizardPage() {
     }
   };
 
-  const toggleAmenity = (am: string) => {
-    setAmenities((prev) => (prev.includes(am) ? prev.filter((x) => x !== am) : [...prev, am]));
+  const groupedFeatures = useMemo(() => splitPropertyFeatures(features), [features]);
+
+  const hasPreset = (name: string, featCat: FeatureCategory) =>
+    features.some((f) => f.category === featCat && f.name.toLowerCase() === name.toLowerCase());
+
+  const togglePresetFeature = (name: string, featCat: FeatureCategory) => {
+    setFeatures((prev) => {
+      const exists = prev.some((f) => f.category === featCat && f.name.toLowerCase() === name.toLowerCase());
+      if (exists) {
+        return prev.filter((f) => !(f.category === featCat && f.name.toLowerCase() === name.toLowerCase()));
+      }
+      return [
+        ...prev,
+        {
+          id: `feat_preset_${featCat}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+          name,
+          category: featCat,
+          isCustom: false,
+        },
+      ];
+    });
+  };
+
+  const handleSaveCustomFeature = () => {
+    const cleanName = customName.trim();
+    const cleanDesc = customDescription.trim();
+    if (!cleanName) {
+      setFeatureError('Enter a name for the custom infrastructure or amenity.');
+      return;
+    }
+    const duplicate = features.some(
+      (f) =>
+        f.id !== editingFeatureId &&
+        f.category === customCategory &&
+        f.name.toLowerCase() === cleanName.toLowerCase()
+    );
+    if (duplicate) {
+      setFeatureError('That item already exists in the selected category.');
+      return;
+    }
+
+    setFeatureError('');
+    if (editingFeatureId) {
+      setFeatures((prev) =>
+        prev.map((f) =>
+          f.id === editingFeatureId
+            ? { ...f, name: cleanName, category: customCategory, description: cleanDesc || undefined, isCustom: true }
+            : f
+        )
+      );
+      setEditingFeatureId(null);
+    } else {
+      setFeatures((prev) => [
+        ...prev,
+        {
+          id: `feat_custom_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+          name: cleanName,
+          category: customCategory,
+          description: cleanDesc || undefined,
+          isCustom: true,
+        },
+      ]);
+    }
+    setCustomName('');
+    setCustomDescription('');
+  };
+
+  const handleEditCustomFeature = (item: PropertyFeatureItem) => {
+    setEditingFeatureId(item.id);
+    setCustomCategory(item.category);
+    setCustomName(item.name);
+    setCustomDescription(item.description || '');
+    setFeatureError('');
+  };
+
+  const handleRemoveFeature = (id: string) => {
+    setFeatures((prev) => prev.filter((f) => f.id !== id));
+    if (editingFeatureId === id) {
+      setEditingFeatureId(null);
+      setCustomName('');
+      setCustomDescription('');
+    }
   };
 
   const saveProperty = (submitForReview: boolean) => {
@@ -181,6 +281,7 @@ export function AddPropertyWizardPage() {
       lga,
       city,
       state,
+      country: country.trim() || 'Nigeria',
       latitude: Number(latitude),
       longitude: Number(longitude),
       beaconRef,
@@ -193,7 +294,8 @@ export function AddPropertyWizardPage() {
       titleDocType,
       surveyPlanNo,
       bureauFileNo,
-      amenities,
+      amenities: features.map((f) => f.name),
+      features,
       images,
       videoUrl,
       submitForReview,
@@ -335,22 +437,38 @@ export function AddPropertyWizardPage() {
                     className="w-full px-3.5 py-2.5 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                   />
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                   <div>
-                    <label className="block text-xs font-bold mb-1">Corridor</label>
-                    <input type="text" value={corridor} onChange={(e) => setCorridor(e.target.value)} placeholder="Lekki Phase 1" className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
+                    <label className="block text-xs font-bold mb-1">Country *</label>
+                    <input
+                      type="text"
+                      list="trem-country-options"
+                      value={country}
+                      onChange={(e) => setCountry(e.target.value)}
+                      placeholder="Nigeria"
+                      className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                    />
+                    <datalist id="trem-country-options">
+                      {COUNTRY_SUGGESTIONS.map((c) => (
+                        <option key={c} value={c} />
+                      ))}
+                    </datalist>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold mb-1">LGA</label>
-                    <input type="text" value={lga} onChange={(e) => setLga(e.target.value)} className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
+                    <label className="block text-xs font-bold mb-1">State / Region *</label>
+                    <input type="text" value={state} onChange={(e) => setState(e.target.value)} className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
                   </div>
                   <div>
                     <label className="block text-xs font-bold mb-1">City</label>
                     <input type="text" value={city} onChange={(e) => setCity(e.target.value)} className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold mb-1">State *</label>
-                    <input type="text" value={state} onChange={(e) => setState(e.target.value)} className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
+                    <label className="block text-xs font-bold mb-1">LGA / District</label>
+                    <input type="text" value={lga} onChange={(e) => setLga(e.target.value)} className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Corridor</label>
+                    <input type="text" value={corridor} onChange={(e) => setCorridor(e.target.value)} placeholder="Lekki Phase 1" className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -406,7 +524,7 @@ export function AddPropertyWizardPage() {
 
             {step === 4 && (
               <div className="space-y-4">
-                <h2 className="font-display font-bold text-lg text-[#0B1B48]">Step 4: Nigerian Naira Valuation</h2>
+                <h2 className="font-display font-bold text-lg text-[#0B1B48]">Step 4: Property Valuation (Primary NGN)</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-bold mb-1">Asking Price (₦ NGN)</label>
@@ -428,15 +546,31 @@ export function AddPropertyWizardPage() {
                     </select>
                   </div>
                 </div>
-                <div className="p-3.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-xs text-[#5A6782]">
-                  All property valuations on TREM are displayed in Nigerian Naira (₦) across public search, microsites, and buyer enquiries.
+                <div className="p-4 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] space-y-1.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#5A6782]">
+                    Public Listing Display Preview
+                  </div>
+                  <PriceDisplay
+                    amountNgn={Number(priceNgn) || 0}
+                    className="font-display font-extrabold text-xl text-[#0B1B48]"
+                    usdClassName="text-xs font-semibold text-[#1B3688] mt-0.5 tabular-nums"
+                  />
+                  <p className="text-xs text-[#5A6782]">
+                    NGN (₦) is the primary settlement price. An indicative USD reference is shown for cross-border buyers when an exchange rate is configured.
+                  </p>
                 </div>
               </div>
             )}
 
             {step === 5 && (
-              <div className="space-y-4">
-                <h2 className="font-display font-bold text-lg text-[#0B1B48]">Step 5: Legal Title Deeds & Smart Amenities</h2>
+              <div className="space-y-6">
+                <div>
+                  <h2 className="font-display font-bold text-lg text-[#0B1B48]">Step 5: Legal Title Deeds, Infrastructure & Amenities</h2>
+                  <p className="text-xs text-[#5A6782] mt-0.5">
+                    Select preset infrastructure and amenities or add custom items specific to this asset.
+                  </p>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-bold mb-1">Title Document Type</label>
@@ -457,16 +591,174 @@ export function AddPropertyWizardPage() {
                   </div>
                 </div>
 
-                <div>
-                  <span className="block text-xs font-bold mb-2">Integrated Infrastructure & Amenities</span>
+                {/* Preset Group 1: Core Infrastructure */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#1B3688]">
+                      Core Infrastructure & Utilities ({groupedFeatures.infrastructure.length} selected)
+                    </span>
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {AMENITY_OPTIONS.map((am) => (
-                      <label key={am} className="flex items-center gap-2 p-2.5 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-xs cursor-pointer">
-                        <input type="checkbox" checked={amenities.includes(am)} onChange={() => toggleAmenity(am)} className="accent-[#0B1B48]" />
-                        <span>{am}</span>
+                    {CORE_INFRASTRUCTURE_PRESETS.map((item) => (
+                      <label key={item} className="flex items-center gap-2 p-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-xs cursor-pointer hover:border-[#1B3688]/40">
+                        <input
+                          type="checkbox"
+                          checked={hasPreset(item, 'infrastructure')}
+                          onChange={() => togglePresetFeature(item, 'infrastructure')}
+                          className="accent-[#0B1B48]"
+                        />
+                        <span>{item}</span>
                       </label>
                     ))}
                   </div>
+                </div>
+
+                {/* Preset Group 2: Property & Lifestyle Amenities */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#1B3688]">
+                      Property & Lifestyle Amenities ({groupedFeatures.amenities.length} selected)
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {PROPERTY_AMENITY_PRESETS.map((item) => (
+                      <label key={item} className="flex items-center gap-2 p-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-xs cursor-pointer hover:border-[#1B3688]/40">
+                        <input
+                          type="checkbox"
+                          checked={hasPreset(item, 'amenity')}
+                          onChange={() => togglePresetFeature(item, 'amenity')}
+                          className="accent-[#0B1B48]"
+                        />
+                        <span>{item}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Custom Infrastructure or Amenity Builder */}
+                <div className="p-4 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] space-y-3">
+                  <div>
+                    <h3 className="font-display font-bold text-sm text-[#0B1B48]">
+                      {editingFeatureId ? 'Edit Custom Feature' : 'Add custom infrastructure or amenity'}
+                    </h3>
+                    <p className="text-[11px] text-[#5A6782]">
+                      Add estate-specific utilities, engineering specs, or lifestyle amenities not listed above.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                    <div className="sm:col-span-3">
+                      <label className="block text-[11px] font-bold mb-1">Category</label>
+                      <select
+                        value={customCategory}
+                        onChange={(e) => setCustomCategory(e.target.value as FeatureCategory)}
+                        className="w-full px-3 py-2 rounded-md bg-white border border-[#DCE3F0] text-xs font-semibold"
+                      >
+                        <option value="infrastructure">Infrastructure</option>
+                        <option value="amenity">Amenity</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-4">
+                      <label className="block text-[11px] font-bold mb-1">Feature Name *</label>
+                      <input
+                        type="text"
+                        value={customName}
+                        onChange={(e) => setCustomName(e.target.value)}
+                        placeholder="e.g. Dual 25kVA Gas Generator"
+                        className="w-full px-3 py-2 rounded-md bg-white border border-[#DCE3F0] text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-5">
+                      <label className="block text-[11px] font-bold mb-1">Short Description (Optional)</label>
+                      <input
+                        type="text"
+                        value={customDescription}
+                        onChange={(e) => setCustomDescription(e.target.value)}
+                        placeholder="e.g. Synchronized ATS backup grid"
+                        className="w-full px-3 py-2 rounded-md bg-white border border-[#DCE3F0] text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {featureError && <p className="text-xs font-semibold text-red-600">{featureError}</p>}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSaveCustomFeature}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#0B1B48] hover:bg-[#1B3688] text-white text-xs font-bold"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{editingFeatureId ? 'Update Item' : 'Add Custom Item'}</span>
+                    </button>
+                    {editingFeatureId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingFeatureId(null);
+                          setCustomName('');
+                          setCustomDescription('');
+                          setFeatureError('');
+                        }}
+                        className="px-3 py-2 rounded-md bg-white border border-[#DCE3F0] text-xs font-semibold text-[#5A6782]"
+                      >
+                        Cancel Edit
+                      </button>
+                    )}
+                  </div>
+
+                  {features.filter((f) => f.isCustom || (!CORE_INFRASTRUCTURE_PRESETS.includes(f.name) && !PROPERTY_AMENITY_PRESETS.includes(f.name))).length > 0 && (
+                    <div className="pt-3 border-t border-[#DCE3F0] space-y-2">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[#5A6782]">
+                        Added Custom Items
+                      </div>
+                      <div className="space-y-1.5">
+                        {features
+                          .filter(
+                            (f) =>
+                              f.isCustom ||
+                              (!CORE_INFRASTRUCTURE_PRESETS.includes(f.name) &&
+                                !PROPERTY_AMENITY_PRESETS.includes(f.name))
+                          )
+                          .map((item) => (
+                            <div
+                              key={item.id}
+                              className="flex items-center justify-between gap-3 p-2.5 rounded-md bg-white border border-[#DCE3F0] text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="px-2 py-0.5 rounded bg-[#EEF2FA] text-[#1B3688] text-[10px] font-bold uppercase">
+                                    {item.category}
+                                  </span>
+                                  <span className="font-bold text-[#0B1B48]">{item.name}</span>
+                                </div>
+                                {item.description && (
+                                  <p className="text-[11px] text-[#5A6782] mt-0.5">{item.description}</p>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditCustomFeature(item)}
+                                  className="p-1.5 rounded hover:bg-[#EEF2FA] text-[#1B3688]"
+                                  title="Edit item"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveFeature(item.id)}
+                                  className="p-1.5 rounded hover:bg-red-50 text-red-600"
+                                  title="Remove item"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -574,16 +866,48 @@ export function AddPropertyWizardPage() {
                 <div className="p-5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] space-y-3">
                   <div className="text-xs font-bold text-[#1B3688] uppercase">{category.replace('_', ' ')} · {titleDocType}</div>
                   <div className="font-display font-extrabold text-xl text-[#0B1B48]">{title || 'Untitled Property Asset'}</div>
-                  <div className="text-xs text-[#5A6782]">{address || 'Address pending'} · {city}, {state}</div>
-                  <div className="font-display font-extrabold text-2xl text-[#0B1B48] tabular-nums">
-                    ₦{priceNgn.toLocaleString()}
-                  </div>
+                  <div className="text-xs text-[#5A6782]">{address || 'Address pending'} · {city}, {state}, {country}</div>
+                  <PriceDisplay
+                    amountNgn={priceNgn}
+                    className="font-display font-extrabold text-2xl text-[#0B1B48]"
+                    usdClassName="text-xs font-medium text-[#5A6782] mt-0.5 tabular-nums"
+                  />
+                  {(groupedFeatures.infrastructure.length > 0 || groupedFeatures.amenities.length > 0) && (
+                    <div className="pt-3 border-t border-[#DCE3F0] grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#1B3688] mb-1">
+                          Infrastructure ({groupedFeatures.infrastructure.length})
+                        </div>
+                        <ul className="space-y-1 text-[#334155]">
+                          {groupedFeatures.infrastructure.map((item) => (
+                            <li key={item.id}>
+                              • <span className="font-semibold">{item.name}</span>
+                              {item.description ? <span className="text-[#5A6782]"> — {item.description}</span> : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#1B3688] mb-1">
+                          Amenities ({groupedFeatures.amenities.length})
+                        </div>
+                        <ul className="space-y-1 text-[#334155]">
+                          {groupedFeatures.amenities.map((item) => (
+                            <li key={item.id}>
+                              • <span className="font-semibold">{item.name}</span>
+                              {item.description ? <span className="text-[#5A6782]"> — {item.description}</span> : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <div className="space-y-2 text-xs">
                   {[
                     { ok: title.trim().length >= 5, label: 'Property Title & Classification' },
-                    { ok: address.trim().length >= 5 && Boolean(state), label: 'Street Address & State Geo-Tag' },
-                    { ok: priceNgn > 0, label: 'Nigerian Naira (₦) Listing Valuation' },
+                    { ok: address.trim().length >= 5 && Boolean(state) && Boolean(country), label: 'Street Address, State & Country Geo-Tag' },
+                    { ok: priceNgn > 0, label: 'Listing Valuation (Primary NGN)' },
                     { ok: Boolean(surveyPlanNo || bureauFileNo), label: 'Cadastral Survey / Bureau File Reference' },
                     { ok: images.length >= 1, label: 'High-Definition Property Media Uploaded' },
                   ].map((chk) => (
@@ -676,13 +1000,19 @@ export function AddPropertyWizardPage() {
               </div>
               <div className="p-4 space-y-2">
                 <div className="text-[11px] font-bold uppercase text-[#1B3688]">
-                  {category.replace('_', ' ')} · {city}, {state}
+                  {category.replace('_', ' ')} · {city}, {state}{country && country !== 'Nigeria' ? `, ${country}` : ''}
                 </div>
                 <div className="font-display font-bold text-sm text-[#0B1B48] line-clamp-2">
                   {title || 'Your Property Title Appears Here'}
                 </div>
-                <div className="font-display font-extrabold text-lg text-[#0B1B48] tabular-nums">
-                  ₦{priceNgn.toLocaleString()}
+                <PriceDisplay
+                  amountNgn={priceNgn}
+                  className="font-display font-extrabold text-lg text-[#0B1B48]"
+                  usdClassName="text-[11px] font-medium text-[#5A6782] tabular-nums"
+                />
+                <div className="pt-2 border-t border-[#DCE3F0] flex items-center justify-between text-[11px] text-[#5A6782]">
+                  <span>{groupedFeatures.infrastructure.length} Infrastructure</span>
+                  <span>{groupedFeatures.amenities.length} Amenities</span>
                 </div>
               </div>
             </div>

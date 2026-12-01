@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Building2,
   CheckCircle2,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { AgencyTeamMember, PropertyListing } from '../../shared/types';
+import { getVerificationMeta } from '../../shared/verification';
 import {
   type AgencyDetail,
   type AgencySummary,
@@ -46,9 +48,9 @@ export function AgenciesDirectoryPage() {
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-10">
       <div className="mb-8">
         <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Accredited Marketplace Partners</span>
-        <h1 className="font-display font-extrabold text-3xl text-[#0B1B48] mt-1">Verified Real Estate Agencies & Vendors</h1>
+        <h1 className="font-display font-extrabold text-3xl text-[#0B1B48] mt-1">Real Estate Agencies & Vendors</h1>
         <p className="text-sm text-[#5A6782] mt-1">
-          Inspect corporate credentials, CAC/SCUML compliance status, and live verified portfolios across Nigeria.
+          Inspect corporate credentials, KYC/compliance verification status, and live property portfolios across Africa.
         </p>
       </div>
 
@@ -60,24 +62,26 @@ export function AgenciesDirectoryPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {agencies.map((ag) => (
-            <Link
-              key={ag.id}
-              to={`/agencies/${ag.slug}`}
-              className="bg-white rounded-lg border border-[#DCE3F0] p-5 hover:border-[#0B1B48] transition-colors flex flex-col justify-between"
-            >
-              <div className="flex items-start gap-4">
-                <SafeImage src={ag.logoUrl} alt={ag.businessName} className="w-14 h-14 rounded-md object-cover border border-[#DCE3F0]" />
-                <div className="min-w-0">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#16A34A]">
-                    {ag.verificationStatus === 'verified' ? 'CAC & SCUML Verified' : 'Pending Verification'}
+          {agencies.map((ag) => {
+            const vMeta = getVerificationMeta(ag.verificationStatus);
+            return (
+              <Link
+                key={ag.id}
+                to={`/agencies/${ag.slug}`}
+                className="bg-white rounded-lg border border-[#DCE3F0] p-5 hover:border-[#0B1B48] transition-colors flex flex-col justify-between"
+              >
+                <div className="flex items-start gap-4">
+                  <SafeImage src={ag.logoUrl} alt={ag.businessName} className="w-14 h-14 rounded-md object-cover border border-[#DCE3F0]" />
+                  <div className="min-w-0">
+                    <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider mb-1 ${vMeta.badgeClass}`}>
+                      {vMeta.label}
+                    </span>
+                    <h2 className="font-display font-bold text-lg text-[#0B1B48] truncate">{ag.businessName}</h2>
+                    <p className="text-xs text-[#5A6782] mt-0.5">
+                      {ag.city}, {ag.state}{ag.country && ag.country !== 'Nigeria' ? `, ${ag.country}` : ''} · {ag.rcNumber || 'Registered Partner'}
+                    </p>
                   </div>
-                  <h2 className="font-display font-bold text-lg text-[#0B1B48] truncate">{ag.businessName}</h2>
-                  <p className="text-xs text-[#5A6782] mt-0.5">
-                    {ag.city}, {ag.state} · {ag.rcNumber || 'Registered Partner'}
-                  </p>
                 </div>
-              </div>
 
               <div className="mt-5 pt-3 border-t border-[#DCE3F0] flex items-center justify-between text-xs">
                 <span className="font-bold text-[#0B1B48] tabular-nums">{ag.activeListings} Live Assets</span>
@@ -88,7 +92,8 @@ export function AgenciesDirectoryPage() {
                 </span>
               </div>
             </Link>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -202,6 +207,7 @@ export function AgencyMicrositePage() {
   }
 
   const visibleProps = catFilter === 'all' ? properties : properties.filter((p) => p.category === catFilter);
+  const agencyVerMeta = getVerificationMeta(agency.verificationStatus);
 
   return (
     <div>
@@ -224,15 +230,15 @@ export function AgencyMicrositePage() {
               />
               <div>
                 <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider mb-1.5">
-                  <span className="px-2 py-0.5 rounded bg-[#E8C547] text-[#0B1B48]">
-                    {agency.verificationStatus === 'verified' ? 'Verified Partner' : 'Registered Partner'}
+                  <span className={`px-2 py-0.5 rounded ${agencyVerMeta.darkBadgeClass}`}>
+                    {agencyVerMeta.label}
                   </span>
                   {agency.rcNumber && <span className="px-2 py-0.5 rounded bg-white/10 text-white font-mono">{agency.rcNumber}</span>}
                   <span className="text-[#4ADE80]">Active Operational Desk</span>
                 </div>
                 <h1 className="font-display font-extrabold text-2xl sm:text-4xl">{agency.businessName}</h1>
                 <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl">
-                  {agency.city}, {agency.state} · Accredited Nigerian Real Estate Brokerage
+                  {agency.city}, {agency.state}{agency.country ? `, ${agency.country}` : ''} · TREM Real Estate Partner
                 </p>
               </div>
             </div>
@@ -317,7 +323,7 @@ export function AgencyMicrositePage() {
           <div>
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#1B3688]">About the Brokerage</span>
             <h2 className="font-display font-extrabold text-2xl text-[#0B1B48] mt-1">
-              Title Vetting & Prime Nigerian Real Estate
+              Title Vetting & Prime Real Estate Advisory
             </h2>
           </div>
           <p className="text-sm text-[#334155] leading-relaxed">{agency.bio}</p>
@@ -445,120 +451,134 @@ export function AgencyMicrositePage() {
         </section>
       )}
 
-      {drawerOpen && (
-        <div className="fixed inset-0 z-50 bg-black/55 flex justify-end">
-          <div className="w-full max-w-md bg-white h-full overflow-y-auto flex flex-col">
-            <div className="bg-[#0B1B48] text-white p-5 flex items-center justify-between">
-              <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#E8C547]">TREM Verified Gateway</span>
-                <h3 className="font-display font-bold text-lg">Formal Inquiry Desk</h3>
-                <p className="text-xs text-slate-300">To: {agency.businessName}</p>
-              </div>
-              <button type="button" onClick={() => setDrawerOpen(false)} className="p-2 rounded-md bg-white/10 hover:bg-white/20">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleInquirySubmit} className="p-5 space-y-4 flex-1">
-              <div>
-                <label className="block text-xs font-bold text-[#0B1B48] mb-1">Your Full Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="e.g. Dr. Olumide Adeleke"
-                  className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#0B1B48] mb-1">Email Address *</label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="olumide@corporate.ng"
-                  className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
-                />
+      <AnimatePresence>
+        {drawerOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 z-50 bg-black/55 flex justify-end"
+          >
+            <motion.div
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ duration: 0.24, ease: 'easeOut' }}
+              className="w-full max-w-md bg-white h-full overflow-y-auto flex flex-col"
+            >
+              <div className="bg-[#0B1B48] text-white p-5 flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#E8C547]">TREM Verified Gateway</span>
+                  <h3 className="font-display font-bold text-lg">Formal Inquiry Desk</h3>
+                  <p className="text-xs text-slate-300">To: {agency.businessName}</p>
+                </div>
+                <button type="button" onClick={() => setDrawerOpen(false)} className="p-2 rounded-md bg-white/10 hover:bg-white/20">
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-[#0B1B48] mb-1">Phone Number (WhatsApp Enabled) *</label>
-                <input
-                  type="tel"
-                  required
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+234 802 345 6789"
-                  className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
-                />
-              </div>
+              <form onSubmit={handleInquirySubmit} className="p-5 space-y-4 flex-1">
+                <div>
+                  <label className="block text-xs font-bold text-[#0B1B48] mb-1">Your Full Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="e.g. Dr. Olumide Adeleke"
+                    className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                  />
+                </div>
 
-              <div>
-                <label className="block text-xs font-bold text-[#0B1B48] mb-1">Property of Interest</label>
-                <select
-                  value={propertyId}
-                  onChange={(e) => setPropertyId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                <div>
+                  <label className="block text-xs font-bold text-[#0B1B48] mb-1">Email Address *</label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="olumide@corporate.ng"
+                    className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#0B1B48] mb-1">Phone Number (WhatsApp Enabled) *</label>
+                  <input
+                    type="tel"
+                    required
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+234 802 345 6789"
+                    className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#0B1B48] mb-1">Property of Interest</label>
+                  <select
+                    value={propertyId}
+                    onChange={(e) => setPropertyId(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                  >
+                    <option value="">General Agency Portfolio Inquiry</option>
+                    {properties.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.refCode} — {p.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <span className="block text-xs font-bold text-[#0B1B48] mb-1.5">Inquiry Purpose & Timeline</span>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    {['Purchase / Acquire', 'Inspection First'].map((p) => (
+                      <label key={p} className="flex items-center gap-2 p-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] cursor-pointer">
+                        <input type="radio" name="inq-purpose" checked={purpose === p} onChange={() => setPurpose(p)} />
+                        <span className="font-semibold">{p}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#0B1B48] mb-1">Notes & Documentation Requests</label>
+                  <textarea
+                    rows={4}
+                    value={message}
+                    onChange={(e) => setMessage(e.target.value)}
+                    placeholder="Specify preferred inspection dates or legal verification questions..."
+                    className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                  />
+                </div>
+
+                <div className="p-3 rounded-md bg-[#EEF2FA] text-xs text-[#334155] flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#16A34A] shrink-0" />
+                  <span>Protected under TREM anti-fraud and compliance verification standards.</span>
+                </div>
+
+                {sentErr && <p className="text-xs text-red-600 font-semibold">{sentErr}</p>}
+                {sentOk && (
+                  <div className="p-3 rounded-md bg-[#DCFCE7] text-[#15803D] text-xs font-bold flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{sentOk}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={sending}
+                  className="w-full py-3 px-4 rounded-md bg-[#0B1B48] hover:bg-[#1B3688] text-white font-bold text-xs"
                 >
-                  <option value="">General Agency Portfolio Inquiry</option>
-                  {properties.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.refCode} — {p.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <span className="block text-xs font-bold text-[#0B1B48] mb-1.5">Inquiry Purpose & Timeline</span>
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  {['Purchase / Acquire', 'Inspection First'].map((p) => (
-                    <label key={p} className="flex items-center gap-2 p-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] cursor-pointer">
-                      <input type="radio" name="inq-purpose" checked={purpose === p} onChange={() => setPurpose(p)} />
-                      <span className="font-semibold">{p}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#0B1B48] mb-1">Notes & Documentation Requests</label>
-                <textarea
-                  rows={4}
-                  value={message}
-                  onChange={(e) => setMessage(e.target.value)}
-                  placeholder="Specify preferred inspection dates or legal verification questions..."
-                  className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
-                />
-              </div>
-
-              <div className="p-3 rounded-md bg-[#EEF2FA] text-xs text-[#334155] flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#16A34A] shrink-0" />
-                <span>Protected under CAC & SCUML anti-fraud verification standards.</span>
-              </div>
-
-              {sentErr && <p className="text-xs text-red-600 font-semibold">{sentErr}</p>}
-              {sentOk && (
-                <div className="p-3 rounded-md bg-[#DCFCE7] text-[#15803D] text-xs font-bold flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{sentOk}</span>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={sending}
-                className="w-full py-3 px-4 rounded-md bg-[#0B1B48] hover:bg-[#1B3688] text-white font-bold text-xs"
-              >
-                {sending ? 'Submitting...' : `Submit Formal Inquiry to ${agency.businessName}`}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
+                  {sending ? 'Submitting...' : `Submit Formal Inquiry to ${agency.businessName}`}
+                </button>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

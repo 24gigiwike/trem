@@ -11,6 +11,7 @@ import type { PromotionRecord, PropertyListing } from '../../shared/types';
 import { calculatePromotionQuote, PROMOTION_PACKAGES } from '../../shared/commercial';
 import { PortalShell } from '../../components/PortalShell';
 import { SafeImage } from '../../components/SafeImage';
+import { PriceDisplay } from '../../components/PriceDisplay';
 
 export function VendorPromotionPage() {
   const { user, vendorProfile, refreshSession } = useApp();
@@ -78,7 +79,7 @@ export function VendorPromotionPage() {
           <div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Vendor Workspace / Promotion Checkout</span>
             <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-[#0B1B48]">
-              Boost Property Visibility Across Nigeria
+              Boost Property Visibility Across Africa
             </h1>
           </div>
           <div className="px-4 py-2 rounded-md bg-[#EEF2FA] text-xs font-bold text-[#0B1B48]">
@@ -112,8 +113,12 @@ export function VendorPromotionPage() {
                 </select>
               </div>
               {selectedProperty && (
-                <div className="text-sm font-display font-extrabold text-[#0B1B48] tabular-nums shrink-0">
-                  ₦{selectedProperty.priceNgn.toLocaleString()}
+                <div className="shrink-0 sm:text-right">
+                  <PriceDisplay
+                    amountNgn={selectedProperty.priceNgn}
+                    className="text-sm font-display font-extrabold text-[#0B1B48]"
+                    usdClassName="text-[11px] font-medium text-[#5A6782] tabular-nums"
+                  />
                 </div>
               )}
             </div>
@@ -146,8 +151,12 @@ export function VendorPromotionPage() {
                   </div>
                   <h2 className="font-display font-extrabold text-xl text-[#0B1B48] mt-3">{pkg.name}</h2>
                   <p className="text-xs text-[#5A6782]">{pkg.durationLabel}</p>
-                  <div className="mt-4 font-display font-extrabold text-3xl text-[#0B1B48] tabular-nums">
-                    ₦{pkg.priceNgn.toLocaleString()}
+                  <div className="mt-4">
+                    <PriceDisplay
+                      amountNgn={pkg.priceNgn}
+                      className="font-display font-extrabold text-3xl text-[#0B1B48]"
+                      usdClassName="text-xs font-medium text-[#5A6782] mt-0.5 tabular-nums"
+                    />
                   </div>
                   <ul className="mt-4 space-y-2 text-xs text-[#334155]">
                     {pkg.features.map((f) => (
@@ -228,8 +237,12 @@ export function VendorPromotionPage() {
             </div>
 
             <div>
-              <div className="text-[10px] font-bold uppercase text-[#5A6782]">Total Payable Now</div>
-              <div className="font-display font-extrabold text-3xl text-[#0B1B48] tabular-nums">₦{quote.totalNgn.toLocaleString()}</div>
+              <div className="text-[10px] font-bold uppercase text-[#5A6782]">Total Payable Now (Settled in NGN)</div>
+              <PriceDisplay
+                amountNgn={quote.totalNgn}
+                className="font-display font-extrabold text-3xl text-[#0B1B48]"
+                usdClassName="text-xs font-medium text-[#5A6782] mt-0.5 tabular-nums"
+              />
             </div>
 
             {error && <p className="text-xs font-bold text-red-600">{error}</p>}

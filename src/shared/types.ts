@@ -3,7 +3,16 @@ export type UserRole = 'seeker' | 'vendor' | 'agency' | 'admin';
 export type PropertyCategory = 'residential' | 'commercial' | 'land_banking' | 'buy_build';
 export type PropertyPurpose = 'buy' | 'rent' | 'lease' | 'land_banking' | 'buy_build' | 'jv';
 export type PropertyStatus = 'draft' | 'pending_review' | 'published' | 'rejected' | 'suspended' | 'sold';
-export type VerificationStatus = 'unverified' | 'pending' | 'verified' | 'rejected';
+export type VerificationStatus = 'unverified' | 'pending' | 'under_review' | 'verified' | 'rejected';
+export type FeatureCategory = 'infrastructure' | 'amenity';
+
+export interface PropertyFeatureItem {
+  id: string;
+  name: string;
+  category: FeatureCategory;
+  description?: string;
+  isCustom?: boolean;
+}
 
 export interface UserAccount {
   id: string;
@@ -34,10 +43,14 @@ export interface VendorProfile {
   abujaAddress: string;
   city: string;
   state: string;
+  country?: string;
   bio: string;
   logoUrl: string;
   verificationStatus: VerificationStatus;
   verificationNotes: string;
+  verificationProvider?: string;
+  verificationReference?: string;
+  verificationUpdatedAt?: string;
   avgResponseTime: string;
   memberSince: string;
   rating: number;
@@ -76,6 +89,7 @@ export interface PropertyListing {
   vendorName?: string;
   vendorSlug?: string;
   vendorVerified?: boolean;
+  vendorVerificationStatus?: VerificationStatus;
   vendorRating?: number;
   vendorPhone?: string;
   title: string;
@@ -91,6 +105,7 @@ export interface PropertyListing {
   lga: string;
   city: string;
   state: string;
+  country?: string;
   latitude: number;
   longitude: number;
   beaconRef: string;
@@ -106,6 +121,7 @@ export interface PropertyListing {
   scumlCleared: boolean;
   walkScore: number;
   amenities: string[];
+  features?: PropertyFeatureItem[];
   images: string[];
   videoUrl: string;
   healthScore: number;

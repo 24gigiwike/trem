@@ -18,7 +18,7 @@ export function RegisterPage() {
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('+234 ');
+  const [phone, setPhone] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [representativeRole, setRepresentativeRole] = useState('Principal Broker / Managing Director');
   const [passwordVisual, setPasswordVisual] = useState('');
@@ -93,7 +93,7 @@ export function RegisterPage() {
             </div>
             <h1 className="font-display font-extrabold text-3xl text-[#0B1B48] mt-1">Create Your TREM Profile</h1>
             <p className="text-xs sm:text-sm text-[#5A6782] mt-1">
-              Enter your details below for immediate access to your Nigerian real estate workspace.
+              Enter your details below for immediate access to your Africa-focused real estate workspace.
             </p>
           </div>
 
@@ -179,7 +179,7 @@ export function RegisterPage() {
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="name@company.ng"
+                      placeholder="name@company.com"
                       className="w-full px-3 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                     />
                   </div>
@@ -191,7 +191,7 @@ export function RegisterPage() {
                       required
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
-                      placeholder="+234 814 990 4421"
+                      placeholder="+234 814 990 4421 or international number"
                       className="w-full px-3 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                     />
                   </div>
@@ -250,7 +250,7 @@ export function RegisterPage() {
                   </div>
 
                   <div className="p-3 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-xs text-[#5A6782]">
-                    Your profile details are saved locally in this browser so your selected workspace persists across reloads. Passphrases are never stored or transmitted.
+                    Your profile details are saved locally in this browser so your selected workspace persists across reloads. New vendor and agency profiles start as Unverified until KYC documents are submitted and reviewed. Passphrases are never stored or transmitted.
                   </div>
 
                   <div className="space-y-2 pt-2 text-xs text-[#334155]">
@@ -311,7 +311,7 @@ export function RegisterPage() {
               <div className="p-3 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] flex items-center gap-2.5 text-xs">
                 <PhoneCall className="w-4 h-4 text-[#1B3688]" />
                 <div>
-                  <div className="font-bold text-[#0B1B48]">Support Desk (Nigeria)</div>
+                  <div className="font-bold text-[#0B1B48]">Support & Onboarding Desk</div>
                   <div className="text-[#5A6782] tabular-nums">+234 (0) 800 TREM REAL</div>
                 </div>
               </div>

@@ -6,18 +6,22 @@ import type {
   PaymentOrder,
   PromotionRecord,
   PropertyCategory,
+  PropertyFeatureItem,
   PropertyListing,
   PropertyPurpose,
   PropertyStatus,
   SubscriptionRecord,
   UserAccount,
   VendorProfile,
+  VerificationStatus,
 } from '../shared/types';
 import {
   calculatePromotionQuote,
   calculateSubscriptionQuote,
   PROMOTION_PACKAGES,
 } from '../shared/commercial';
+import { normalizeFeaturesList } from '../shared/features';
+import { normalizeVerificationStatus } from '../shared/verification';
 
 export type PublicAccountRole = 'seeker' | 'vendor' | 'agency';
 
@@ -46,6 +50,7 @@ export interface AgencySummary {
   slug: string;
   city: string;
   state: string;
+  country?: string;
   rcNumber: string;
   verificationStatus: string;
   logoUrl: string;
@@ -69,6 +74,7 @@ export interface AgencyDetail {
   abujaAddress: string;
   city: string;
   state: string;
+  country?: string;
   bio: string;
   logoUrl: string;
   verificationStatus: string;
@@ -800,12 +806,39 @@ function writeJson(key: string, value: unknown): void {
   }
 }
 
+function normalizeWorkspaceState(ws: LocalWorkspaceState): LocalWorkspaceState {
+  const vendors = (ws.vendors || []).map((v) => ({
+    ...v,
+    country: v.country || 'Nigeria',
+    verificationStatus: normalizeVerificationStatus(v.verificationStatus),
+    verificationProvider: v.verificationProvider || 'manual_review',
+  }));
+  const vendorById = new Map(vendors.map((v) => [v.id, v]));
+  const properties = (ws.properties || []).map((p) => {
+    const v = vendorById.get(p.vendorId);
+    const features = normalizeFeaturesList(p.features, p.amenities || []);
+    return {
+      ...p,
+      country: p.country || 'Nigeria',
+      features,
+      amenities: features.length > 0 ? features.map((f) => f.name) : p.amenities || [],
+      vendorVerified: v ? v.verificationStatus === 'verified' : Boolean(p.vendorVerified),
+      vendorVerificationStatus: v ? v.verificationStatus : normalizeVerificationStatus(p.vendorVerificationStatus || (p.vendorVerified ? 'verified' : 'unverified')),
+    };
+  });
+  return {
+    ...ws,
+    vendors,
+    properties,
+  };
+}
+
 function getWorkspace(): LocalWorkspaceState {
   const existing = readJson<LocalWorkspaceState | null>(WORKSPACE_KEY, null);
   if (existing && Array.isArray(existing.properties) && Array.isArray(existing.vendors)) {
-    return existing;
+    return normalizeWorkspaceState(existing);
   }
-  const initial = createInitialWorkspace();
+  const initial = normalizeWorkspaceState(createInitialWorkspace());
   writeJson(WORKSPACE_KEY, initial);
   return initial;
 }
@@ -909,13 +942,17 @@ function ensureVendorForUser(
       abujaAddress: '',
       city: 'Lagos',
       state: 'Lagos',
+      country: 'Nigeria',
       bio:
         targetEntityType === 'agency'
-          ? `${baseName} is a real estate brokerage workspace registered on TREM for multi-property portfolio management and verified buyer enquiries.`
+          ? `${baseName} is a real estate brokerage workspace registered on TREM for multi-property portfolio management and buyer enquiries.`
           : `${baseName} is an independent property owner & vendor workspace on TREM.`,
       logoUrl: '/src/assets/images/avatar_chief_emeka_1795687719662.jpg',
-      verificationStatus: 'verified',
-      verificationNotes: 'Local workspace profile active.',
+      verificationStatus: 'unverified',
+      verificationNotes: 'Submit identity and business registration credentials to begin KYC verification.',
+      verificationProvider: 'manual_review',
+      verificationReference: '',
+      verificationUpdatedAt: now,
       avgResponseTime: '< 1 hr',
       memberSince: String(new Date().getFullYear()),
       rating: 4.9,
@@ -1210,9 +1247,11 @@ export function queryLocalProperties(params: {
       const v = ws.vendors.find((vnd) => vnd.id === p.vendorId);
       return {
         ...p,
-        vendorName: v?.businessName || p.vendorName || 'Verified Partner',
+        country: p.country || 'Nigeria',
+        vendorName: v?.businessName || p.vendorName || 'Partner Brokerage',
         vendorSlug: v?.slug || p.vendorSlug || '',
         vendorVerified: v ? v.verificationStatus === 'verified' : Boolean(p.vendorVerified),
+        vendorVerificationStatus: v ? v.verificationStatus : p.vendorVerificationStatus || (p.vendorVerified ? 'verified' : 'unverified'),
         vendorRating: v?.rating ?? p.vendorRating ?? 4.8,
         vendorPhone: p.vendorPhone || '+2348030008736',
       };
@@ -1231,7 +1270,7 @@ export function queryLocalProperties(params: {
   let filtered = published.filter((p) => {
     if (params.q) {
       const q = params.q.toLowerCase();
-      const hay = `${p.title} ${p.address} ${p.corridor} ${p.city} ${p.state} ${p.refCode} ${p.titleDocType}`.toLowerCase();
+      const hay = `${p.title} ${p.address} ${p.corridor} ${p.city} ${p.state} ${p.country || ''} ${p.refCode} ${p.titleDocType}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     if (params.category && params.category !== 'all' && p.category !== params.category) return false;
@@ -1288,6 +1327,7 @@ export function getLocalPropertyDetail(idOrRef: string) {
     businessName: v.businessName,
     slug: v.slug,
     verified: v.verificationStatus === 'verified',
+    verificationStatus: v.verificationStatus,
     rcNumber: v.rcNumber,
     memberSince: v.memberSince,
     avgResponseTime: v.avgResponseTime,
@@ -1306,6 +1346,7 @@ export function getLocalPropertyDetail(idOrRef: string) {
         vendorName: pv?.businessName || p.vendorName,
         vendorSlug: pv?.slug || p.vendorSlug,
         vendorVerified: pv ? pv.verificationStatus === 'verified' : Boolean(p.vendorVerified),
+        vendorVerificationStatus: pv ? pv.verificationStatus : p.vendorVerificationStatus,
       };
     });
 
@@ -1315,6 +1356,7 @@ export function getLocalPropertyDetail(idOrRef: string) {
       vendorName: v.businessName,
       vendorSlug: v.slug,
       vendorVerified: v.verificationStatus === 'verified',
+      vendorVerificationStatus: v.verificationStatus,
     },
     vendor: vendorMeta,
     similar,
@@ -1330,6 +1372,7 @@ export function getLocalAgencies(): AgencySummary[] {
     slug: v.slug,
     city: v.city || 'Lagos',
     state: v.state || 'Lagos',
+    country: v.country || 'Nigeria',
     rcNumber: v.rcNumber,
     verificationStatus: v.verificationStatus,
     logoUrl: v.logoUrl,
@@ -1356,6 +1399,7 @@ export function getLocalAgencyDetail(slug: string): {
       vendorName: v.businessName,
       vendorSlug: v.slug,
       vendorVerified: v.verificationStatus === 'verified',
+      vendorVerificationStatus: v.verificationStatus,
     }));
 
   const agency: AgencyDetail = {
@@ -1373,6 +1417,7 @@ export function getLocalAgencyDetail(slug: string): {
     abujaAddress: v.abujaAddress,
     city: v.city,
     state: v.state,
+    country: v.country || 'Nigeria',
     bio: v.bio,
     logoUrl: v.logoUrl,
     verificationStatus: v.verificationStatus,
@@ -1519,6 +1564,7 @@ export function saveVendorPropertyLocal(
     lga: string;
     city: string;
     state: string;
+    country?: string;
     latitude: number;
     longitude: number;
     beaconRef: string;
@@ -1532,6 +1578,7 @@ export function saveVendorPropertyLocal(
     surveyPlanNo: string;
     bureauFileNo: string;
     amenities: string[];
+    features?: PropertyFeatureItem[];
     images: string[];
     videoUrl: string;
     submitForReview: boolean;
@@ -1539,6 +1586,9 @@ export function saveVendorPropertyLocal(
 ): PropertyListing {
   const ws = getWorkspace();
   const now = new Date().toISOString();
+  const normalizedFeatures = normalizeFeaturesList(payload.features, payload.amenities);
+  const syncedAmenities =
+    normalizedFeatures.length > 0 ? normalizedFeatures.map((f) => f.name) : payload.amenities;
 
   let score = 20;
   if (payload.title.trim().length >= 10) score += 10;
@@ -1557,6 +1607,9 @@ export function saveVendorPropertyLocal(
       const updated: PropertyListing = {
         ...ws.properties[idx],
         ...payload,
+        country: payload.country?.trim() || ws.properties[idx].country || 'Nigeria',
+        amenities: syncedAmenities,
+        features: normalizedFeatures,
         slug: slugify(payload.title) || ws.properties[idx].slug,
         healthScore: Math.min(100, score),
         status: payload.submitForReview ? 'published' : ws.properties[idx].status === 'published' ? 'published' : 'draft',
@@ -1568,7 +1621,7 @@ export function saveVendorPropertyLocal(
     }
   }
 
-  const statePrefix = (payload.state || 'NGA').slice(0, 3).toUpperCase();
+  const statePrefix = (payload.state || 'TRM').slice(0, 3).toUpperCase();
   const refNum = Math.floor(1000 + Math.random() * 9000);
   const created: PropertyListing = {
     id: `prop_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
@@ -1577,6 +1630,7 @@ export function saveVendorPropertyLocal(
     vendorName: vendor.businessName,
     vendorSlug: vendor.slug,
     vendorVerified: vendor.verificationStatus === 'verified',
+    vendorVerificationStatus: vendor.verificationStatus,
     vendorRating: vendor.rating,
     vendorPhone: user.phone || '+2348030008736',
     title: payload.title,
@@ -1592,6 +1646,7 @@ export function saveVendorPropertyLocal(
     lga: payload.lga,
     city: payload.city,
     state: payload.state,
+    country: payload.country?.trim() || 'Nigeria',
     latitude: payload.latitude,
     longitude: payload.longitude,
     beaconRef: payload.beaconRef,
@@ -1606,7 +1661,8 @@ export function saveVendorPropertyLocal(
     bureauFileNo: payload.bureauFileNo,
     scumlCleared: true,
     walkScore: 85,
-    amenities: payload.amenities,
+    amenities: syncedAmenities,
+    features: normalizedFeatures,
     images: payload.images.length > 0 ? payload.images : ['/src/assets/images/prop_lekki_villa_1795687716839.jpg'],
     videoUrl: payload.videoUrl,
     healthScore: Math.min(100, score),
@@ -1667,7 +1723,7 @@ export function updateVendorEnquiryStatusLocal(
 
 export function updateVendorProfileLocal(
   vendorId: string,
-  patch: Partial<Pick<VendorProfile, 'businessName' | 'representativeName' | 'address' | 'abujaAddress' | 'city' | 'state' | 'bio' | 'entityType'>>
+  patch: Partial<Pick<VendorProfile, 'businessName' | 'representativeName' | 'address' | 'abujaAddress' | 'city' | 'state' | 'country' | 'bio' | 'entityType'>>
 ): VendorProfile | null {
   const ws = getWorkspace();
   const idx = ws.vendors.findIndex((v) => v.id === vendorId);
@@ -1723,6 +1779,9 @@ export function getVendorKycLocal(vendorId: string) {
   return {
     verificationStatus: vendor.verificationStatus,
     verificationNotes: vendor.verificationNotes,
+    verificationProvider: vendor.verificationProvider || 'manual_review',
+    verificationReference: vendor.verificationReference || '',
+    verificationUpdatedAt: vendor.verificationUpdatedAt || '',
     rcNumber: vendor.rcNumber,
     tinNumber: vendor.tinNumber,
     scumlNumber: vendor.scumlNumber,
@@ -1750,13 +1809,20 @@ export function submitVendorKycLocal(
     v.id === vendorId
       ? {
           ...v,
-          rcNumber: payload.rcNumber,
-          tinNumber: payload.tinNumber,
-          scumlNumber: payload.scumlNumber,
-          verificationStatus: 'verified',
-          verificationNotes: 'Documents recorded in local vendor workspace.',
+          rcNumber: payload.rcNumber || v.rcNumber,
+          tinNumber: payload.tinNumber || v.tinNumber,
+          scumlNumber: payload.scumlNumber || v.scumlNumber,
+          verificationStatus: 'pending',
+          verificationNotes: 'Verification package submitted and awaiting compliance review.',
+          verificationProvider: v.verificationProvider || 'manual_review',
+          verificationUpdatedAt: now,
         }
       : v
+  );
+  ws.properties = ws.properties.map((p) =>
+    p.vendorId === vendorId
+      ? { ...p, vendorVerified: false, vendorVerificationStatus: 'pending' }
+      : p
   );
   for (const doc of payload.documents) {
     ws.kycDocs.unshift({
@@ -1766,12 +1832,68 @@ export function submitVendorKycLocal(
       docLabel: doc.docLabel,
       fileName: doc.fileName,
       fileUrl: doc.fileUrl,
-      status: 'approved',
-      reviewerNote: 'Recorded locally',
+      status: 'pending',
+      reviewerNote: 'Submitted for compliance review',
       createdAt: now,
     });
   }
   saveWorkspace(ws);
+}
+
+export function setVendorVerificationStatusLocal(
+  vendorId: string,
+  status: VerificationStatus,
+  notes: string,
+  metadata?: { provider?: string; reference?: string }
+): VendorProfile | null {
+  const ws = getWorkspace();
+  const existing = ws.vendors.find((v) => v.id === vendorId);
+  if (!existing) return null;
+
+  const now = new Date().toISOString();
+  const updatedVendor: VendorProfile = {
+    ...existing,
+    verificationStatus: status,
+    verificationNotes: notes,
+    verificationProvider: metadata?.provider || existing.verificationProvider || 'manual_review',
+    verificationReference: metadata?.reference ?? existing.verificationReference ?? '',
+    verificationUpdatedAt: now,
+  };
+
+  ws.vendors = ws.vendors.map((v) => (v.id === vendorId ? updatedVendor : v));
+
+  const docStatus: KycDocument['status'] =
+    status === 'verified' ? 'approved' : status === 'rejected' ? 'rejected' : 'pending';
+  ws.kycDocs = ws.kycDocs.map((d) =>
+    d.vendorId === vendorId ? { ...d, status: docStatus, reviewerNote: notes } : d
+  );
+  ws.properties = ws.properties.map((p) =>
+    p.vendorId === vendorId
+      ? {
+          ...p,
+          vendorVerified: status === 'verified',
+          vendorVerificationStatus: status,
+        }
+      : p
+  );
+
+  ws.notifications.unshift({
+    id: `notif_${Date.now().toString(36)}`,
+    userId: updatedVendor.userId,
+    title:
+      status === 'verified'
+        ? 'Vendor Verification Approved'
+        : status === 'under_review'
+          ? 'KYC Verification Under Review'
+          : 'Verification Status Updated',
+    body: notes || `Your verification status is now ${status.replace('_', ' ')}.`,
+    link: '/vendor/kyc',
+    isRead: false,
+    createdAt: now,
+  });
+
+  saveWorkspace(ws);
+  return updatedVendor;
 }
 
 export function getBillingOverviewLocal(vendorId: string) {

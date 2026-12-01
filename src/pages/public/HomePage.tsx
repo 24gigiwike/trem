@@ -1,12 +1,26 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, ArrowUpRight, CheckCircle2, Search, ShieldCheck, MessageSquare, Video, FileCheck2, Star } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowRight,
+  ArrowUpRight,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  FileCheck2,
+  MessageSquare,
+  Search,
+  ShieldCheck,
+  Star,
+  Video,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { PropertyListing } from '../../shared/types';
-import { formatMoney, SUBSCRIPTION_PLANS } from '../../shared/commercial';
+import { SUBSCRIPTION_PLANS } from '../../shared/commercial';
 import { queryLocalProperties } from '../../lib/localStore';
 import { PropertyCard } from '../../components/PropertyCard';
 import { SafeImage } from '../../components/SafeImage';
+import { PriceDisplay } from '../../components/PriceDisplay';
 
 export function HomePage() {
   const { apiFetch } = useApp();
@@ -16,6 +30,8 @@ export function HomePage() {
   const [featured, setFeatured] = useState<PropertyListing[]>(initialData.items);
   const [counts, setCounts] = useState<Record<string, number>>(initialData.categoryCounts);
   const [loading, setLoading] = useState(false);
+  const [heroIndex, setHeroIndex] = useState(0);
+  const [heroPaused, setHeroPaused] = useState(false);
 
   const [purpose, setPurpose] = useState('buy');
   const [locationQuery, setLocationQuery] = useState('');
@@ -28,7 +44,9 @@ export function HomePage() {
     setFeatured(local.items);
     setCounts(local.categoryCounts);
 
-    apiFetch<{ items: PropertyListing[]; categoryCounts: Record<string, number> }>('/api/public/properties?limit=4&sort=featured')
+    apiFetch<{ items: PropertyListing[]; categoryCounts: Record<string, number> }>(
+      '/api/public/properties?limit=4&sort=featured'
+    )
       .then((res) => {
         if (res.items && res.items.length > 0 && local.items.length <= 6) {
           setFeatured(local.items.length > 0 ? local.items : res.items);
@@ -46,6 +64,14 @@ export function HomePage() {
       .finally(() => setLoading(false));
   }, [apiFetch]);
 
+  useEffect(() => {
+    if (featured.length <= 1 || heroPaused) return;
+    const timer = window.setInterval(() => {
+      setHeroIndex((prev) => (prev + 1) % featured.length);
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [featured.length, heroPaused]);
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     const params = new URLSearchParams();
@@ -57,14 +83,15 @@ export function HomePage() {
     navigate(`/explore?${params.toString()}`);
   };
 
-  const heroDrop = featured[0];
+  const heroDrop = featured[heroIndex % Math.max(1, featured.length)] || featured[0];
 
   const categories = [
     {
       key: 'residential',
       title: 'Residential Buildings',
       desc: 'Detached duplexes, serviced terraces, luxury penthouses, and turnkey smart homes.',
-      priceFrom: 'From ₦35,000,000',
+      priceFromNgn: 35000000,
+      priceSuffix: '',
       image: '/src/assets/images/prop_lekki_villa_1795687716839.jpg',
       count: counts.residential ?? 0,
     },
@@ -72,7 +99,8 @@ export function HomePage() {
       key: 'commercial',
       title: 'Commercial Buildings',
       desc: 'Multi-level shopping plazas, corporate office towers, logistics hubs, and warehouses.',
-      priceFrom: 'From ₦150,000,000',
+      priceFromNgn: 150000000,
+      priceSuffix: '',
       image: '/src/assets/images/prop_vi_plaza_1795687717957.jpg',
       count: counts.commercial ?? 0,
     },
@@ -80,7 +108,8 @@ export function HomePage() {
       key: 'land_banking',
       title: 'Land Banking',
       desc: 'Long-term strategic land assets positioned along developing industrial growth corridors.',
-      priceFrom: 'From ₦4,500,000 / Plot',
+      priceFromNgn: 4500000,
+      priceSuffix: ' / Plot',
       image: '/src/assets/images/prop_epe_landbank_1795687718861.jpg',
       count: counts.land_banking ?? 0,
     },
@@ -88,7 +117,8 @@ export function HomePage() {
       key: 'buy_build',
       title: 'Buy & Build',
       desc: '100% dry serviced plots with instant physical allocation, perimeter fencing, and power grids.',
-      priceFrom: 'From ₦12,000,000',
+      priceFromNgn: 12000000,
+      priceSuffix: '',
       image: '/src/assets/images/prop_owerri_buybuild_1795687718799.jpg',
       count: counts.buy_build ?? 0,
     },
@@ -96,23 +126,28 @@ export function HomePage() {
 
   return (
     <div>
-      {/* Hero Section */}
-      <section className="bg-[#071336] text-white border-b border-white/10">
+      {/* 1. Hero Introduction */}
+      <section id="home-hero" className="bg-[#071336] text-white border-b border-white/10">
         <div className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-10 pb-12">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-7 space-y-5">
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3, ease: 'easeOut' }}
+              className="lg:col-span-7 space-y-5"
+            >
               <div className="inline-flex items-center gap-2 border-l-2 border-[#E8C547] pl-3 text-[11px] font-bold uppercase tracking-wider text-[#E8C547]">
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                <span>CAC & SCUML Accredited Nigerian Property Portal</span>
+                <span>Africa-Focused Real Estate Marketplace · Global Access</span>
               </div>
               <h1 className="font-display font-extrabold text-3xl sm:text-5xl leading-[1.08] tracking-tight text-balance">
                 The Real Estate <span className="text-[#E8C547]">Marketplace</span>
               </h1>
               <p className="text-base sm:text-lg font-medium text-slate-200 max-w-2xl">
-                Verified residential, commercial, land banking, and buy-and-build properties across Nigeria.
+                Discover verified residential, commercial, land banking, and buy-and-build properties across Africa.
               </p>
               <p className="text-sm text-slate-300 max-w-xl leading-relaxed">
-                TREM connects serious property seekers and corporate buyers directly with vetted real estate agencies, licensed developers, and verified individual title holders.
+                TREM connects property seekers, diaspora buyers, and institutional investors directly with vetted real estate agencies, licensed developers, and verified property owners.
               </p>
 
               <div className="grid grid-cols-3 gap-6 pt-4 border-t border-white/15 max-w-lg">
@@ -125,51 +160,113 @@ export function HomePage() {
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 mt-0.5">Title Authenticity</div>
                 </div>
                 <div>
-                  <div className="font-display font-extrabold text-2xl sm:text-3xl text-white tabular-nums">36 States</div>
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 mt-0.5">& FCT Abuja</div>
+                  <div className="font-display font-extrabold text-2xl sm:text-3xl text-white">Pan-African</div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 mt-0.5">& Global Buyers</div>
                 </div>
               </div>
-            </div>
+            </motion.div>
 
-            <div className="lg:col-span-5">
+            <div
+              className="lg:col-span-5"
+              onMouseEnter={() => setHeroPaused(true)}
+              onMouseLeave={() => setHeroPaused(false)}
+            >
               {heroDrop ? (
-                <Link
-                  to={`/properties/${heroDrop.refCode}`}
-                  className="block rounded-lg overflow-hidden border border-white/15 bg-[#0B1B48] group"
-                >
-                  <div className="relative aspect-[16/10] overflow-hidden">
-                    <SafeImage
-                      src={heroDrop.images[0]}
-                      alt={heroDrop.title}
-                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
-                    <span className="absolute top-3 left-3 px-2.5 py-1 rounded bg-[#E8C547] text-[#0B1B48] text-[10px] font-bold uppercase tracking-wider">
-                      Featured Asset
-                    </span>
-                  </div>
-                  <div className="p-4 flex items-end justify-between gap-3 border-t border-white/15">
-                    <div className="min-w-0">
-                      <span className="text-[10px] font-mono uppercase tracking-wider text-[#E8C547]">{heroDrop.refCode}</span>
-                      <h2 className="font-display font-bold text-base text-white truncate mt-0.5">{heroDrop.title}</h2>
-                      <p className="text-xs text-slate-300 truncate">{heroDrop.corridor || heroDrop.city}, {heroDrop.state} · {heroDrop.titleDocType}</p>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <div className="font-display font-extrabold text-lg text-[#E8C547] tabular-nums">
-                        {formatMoney(heroDrop.priceNgn)}
+                <div className="rounded-lg overflow-hidden border border-white/15 bg-[#0B1B48]">
+                  <AnimatePresence mode="wait">
+                    <motion.div
+                      key={heroDrop.id}
+                      initial={{ opacity: 0.25 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0.25 }}
+                      transition={{ duration: 0.25, ease: 'easeOut' }}
+                    >
+                      <Link to={`/properties/${heroDrop.refCode}`} className="block group">
+                        <div className="relative aspect-[16/10] overflow-hidden">
+                          <SafeImage
+                            src={heroDrop.images[0]}
+                            alt={heroDrop.title}
+                            loading="eager"
+                            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
+                          <span className="absolute top-3 left-3 px-2.5 py-1 rounded bg-[#E8C547] text-[#0B1B48] text-[10px] font-bold uppercase tracking-wider">
+                            Featured Asset
+                          </span>
+                        </div>
+                        <div className="p-4 flex items-end justify-between gap-3 border-t border-white/15">
+                          <div className="min-w-0">
+                            <span className="text-[10px] font-mono uppercase tracking-wider text-[#E8C547]">
+                              {heroDrop.refCode}
+                            </span>
+                            <h2 className="font-display font-bold text-base text-white truncate mt-0.5">
+                              {heroDrop.title}
+                            </h2>
+                            <p className="text-xs text-slate-300 truncate">
+                              {heroDrop.corridor || heroDrop.city}, {heroDrop.state} · {heroDrop.titleDocType}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <PriceDisplay
+                              amountNgn={heroDrop.priceNgn}
+                              className="font-display font-extrabold text-lg text-[#E8C547]"
+                              usdClassName="text-[11px] text-slate-300 mt-0.5"
+                            />
+                            <div className="text-[10px] text-slate-400">Direct Vendor Price</div>
+                          </div>
+                        </div>
+                      </Link>
+                    </motion.div>
+                  </AnimatePresence>
+
+                  {featured.length > 1 && (
+                    <div className="px-4 py-2.5 bg-[#071336]/70 border-t border-white/10 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-1.5">
+                        {featured.map((item, idx) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => setHeroIndex(idx)}
+                            aria-label={`Show featured asset ${idx + 1}`}
+                            className={`h-1.5 rounded transition-all ${
+                              idx === heroIndex % featured.length ? 'w-6 bg-[#E8C547]' : 'w-2 bg-white/30 hover:bg-white/60'
+                            }`}
+                          />
+                        ))}
                       </div>
-                      <div className="text-[11px] text-slate-300">Direct Vendor Price</div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setHeroIndex((prev) => (prev - 1 + featured.length) % featured.length)}
+                          aria-label="Previous featured asset"
+                          className="p-1 rounded bg-white/10 hover:bg-white/20 text-white transition-colors"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHeroIndex((prev) => (prev + 1) % featured.length)}
+                          aria-label="Next featured asset"
+                          className="p-1 rounded bg-white/10 hover:bg-white/20 text-white transition-colors"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                </Link>
+                  )}
+                </div>
               ) : (
                 <div className="rounded-lg bg-white/5 border border-white/15 aspect-[16/11] animate-pulse" />
               )}
             </div>
           </div>
+        </div>
+      </section>
 
-          {/* Unified Search Bar */}
-          <form onSubmit={handleSearch} className="mt-8 bg-white rounded-lg p-4 sm:p-5 text-[#0B1B48] border border-[#DCE3F0]">
+      {/* 2. Property Search Section */}
+      <section id="home-search" className="bg-[#0B1B48] border-b border-white/10">
+        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-8">
+          <form onSubmit={handleSearch} className="bg-white rounded-lg p-4 sm:p-5 text-[#0B1B48] border border-[#DCE3F0] shadow-sm">
             <div className="flex flex-wrap items-center gap-1.5 mb-4 pb-3 border-b border-[#DCE3F0]">
               {[
                 { key: 'buy', label: 'Buy Outright' },
@@ -193,12 +290,14 @@ export function HomePage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
               <div className="lg:col-span-4">
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-[#5A6782] mb-1">Location / City</label>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-[#5A6782] mb-1">
+                  Location / City / Country
+                </label>
                 <input
                   type="text"
                   value={locationQuery}
                   onChange={(e) => setLocationQuery(e.target.value)}
-                  placeholder="e.g. Lekki, Maitama, Owerri"
+                  placeholder="e.g. Lekki, Abuja, Owerri, Nigeria"
                   className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm focus:outline-none focus:border-[#0B1B48]"
                 />
               </div>
@@ -279,8 +378,103 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* Asset Classifications */}
-      <section className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-14">
+      {/* 3. Enlist Your Properties Section */}
+      <motion.section
+        id="home-enlist"
+        initial={{ opacity: 0, y: 14 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.12 }}
+        transition={{ duration: 0.3, ease: 'easeOut' }}
+        className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-12"
+      >
+        <div className="bg-[#0B1B48] text-white rounded-lg p-6 sm:p-10 border border-[#1B3688]">
+          <div className="max-w-2xl mb-8">
+            <span className="inline-block border-l-2 border-[#E8C547] pl-2.5 text-[#E8C547] text-[11px] font-bold uppercase tracking-wider">
+              Vendor & Agency Membership
+            </span>
+            <h2 className="font-display font-extrabold text-2xl sm:text-3xl mt-2">Enlist Your Properties on TREM</h2>
+            <p className="text-sm text-slate-300 mt-2">
+              Join certified real estate agencies, commercial developers, and independent property owners showcasing verified inventory to qualified buyers across Africa and the diaspora.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-white text-[#0B1B48] rounded-lg p-6 flex flex-col justify-between border border-[#DCE3F0]">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-display font-bold text-lg">{SUBSCRIPTION_PLANS.standard.name}</h3>
+                  <span className="px-2.5 py-0.5 rounded bg-[#EEF2FA] text-[#1B3688] text-xs font-bold">Up to 5 Listings</span>
+                </div>
+                <p className="text-xs text-[#5A6782] mt-1">{SUBSCRIPTION_PLANS.standard.tagline}</p>
+                <div className="mt-4">
+                  <PriceDisplay
+                    amountNgn={SUBSCRIPTION_PLANS.standard.monthlyPriceNgn}
+                    suffix=" / month"
+                    className="font-display font-extrabold text-3xl text-[#0B1B48]"
+                    usdClassName="text-xs font-semibold text-[#5A6782] mt-0.5"
+                  />
+                </div>
+                <ul className="mt-4 space-y-2 text-xs text-[#334155] border-t border-[#DCE3F0] pt-4">
+                  {SUBSCRIPTION_PLANS.standard.features.map((f) => (
+                    <li key={f} className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <Link
+                to="/auth?role=vendor"
+                className="mt-6 block text-center py-2.5 px-4 rounded-md bg-[#EEF2FA] hover:bg-[#DCE3F0] text-[#0B1B48] text-xs font-bold transition-colors"
+              >
+                Enlist as Independent Vendor
+              </Link>
+            </div>
+
+            <div className="bg-[#071336] text-white rounded-lg p-6 flex flex-col justify-between border-2 border-[#E8C547]">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-display font-bold text-lg">{SUBSCRIPTION_PLANS.premium.name}</h3>
+                  <span className="px-2.5 py-0.5 rounded bg-[#E8C547] text-[#0B1B48] text-xs font-bold">Unlimited Listings</span>
+                </div>
+                <p className="text-xs text-slate-300 mt-1">{SUBSCRIPTION_PLANS.premium.tagline}</p>
+                <div className="mt-4">
+                  <PriceDisplay
+                    amountNgn={SUBSCRIPTION_PLANS.premium.monthlyPriceNgn}
+                    suffix=" / month"
+                    className="font-display font-extrabold text-3xl text-[#E8C547]"
+                    usdClassName="text-xs font-semibold text-slate-300 mt-0.5"
+                  />
+                </div>
+                <ul className="mt-4 space-y-2 text-xs text-slate-200 border-t border-white/15 pt-4">
+                  {SUBSCRIPTION_PLANS.premium.features.map((f) => (
+                    <li key={f} className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-[#E8C547] shrink-0" />
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <Link
+                to="/auth?role=agency"
+                className="mt-6 block text-center py-2.5 px-4 rounded-md bg-[#E8C547] hover:bg-[#D9B330] text-[#0B1B48] text-xs font-bold transition-colors"
+              >
+                Get Started as Certified Agency
+              </Link>
+            </div>
+          </div>
+        </div>
+      </motion.section>
+
+      {/* 4. Asset Classifications */}
+      <motion.section
+        id="home-classifications"
+        initial={{ opacity: 0, y: 14 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.12 }}
+        transition={{ duration: 0.3, ease: 'easeOut' }}
+        className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-16"
+      >
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
           <div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Asset Classifications</span>
@@ -319,9 +513,15 @@ export function HomePage() {
                   <h3 className="font-display font-bold text-base text-[#0B1B48]">{cat.title}</h3>
                   <p className="text-xs text-[#5A6782] mt-1.5 leading-relaxed">{cat.desc}</p>
                 </div>
-                <div className="mt-4 pt-3 border-t border-[#DCE3F0] flex items-center justify-between">
-                  <span className="text-xs font-bold text-[#0B1B48] tabular-nums">{cat.priceFrom}</span>
-                  <span className="w-7 h-7 rounded-md bg-[#0B1B48] text-white flex items-center justify-center group-hover:bg-[#E8C547] group-hover:text-[#0B1B48] transition-colors">
+                <div className="mt-4 pt-3 border-t border-[#DCE3F0] flex items-center justify-between gap-2">
+                  <PriceDisplay
+                    amountNgn={cat.priceFromNgn}
+                    prefix="From "
+                    suffix={cat.priceSuffix}
+                    className="text-xs font-bold text-[#0B1B48]"
+                    usdClassName="text-[10px] font-medium text-[#5A6782]"
+                  />
+                  <span className="w-7 h-7 rounded-md bg-[#0B1B48] text-white flex items-center justify-center group-hover:bg-[#E8C547] group-hover:text-[#0B1B48] transition-colors shrink-0">
                     <ArrowUpRight className="w-4 h-4" />
                   </span>
                 </div>
@@ -339,10 +539,10 @@ export function HomePage() {
             <ArrowRight className="w-4 h-4" />
           </Link>
         </div>
-      </section>
+      </motion.section>
 
-      {/* Curated & Promoted Assets */}
-      <section className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-16">
+      {/* 5. Curated & Promoted Assets */}
+      <section id="home-featured" className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-16">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
           <div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Featured Portfolio</span>
@@ -350,7 +550,7 @@ export function HomePage() {
               Curated & Promoted Real Estate Assets
             </h2>
             <p className="text-sm text-[#5A6782] mt-1">
-              Authenticated titles, survey records, and verified vendor identities across Nigeria.
+              Authenticated titles, survey records, and verified vendor identities across Africa.
             </p>
           </div>
           <Link
@@ -376,16 +576,23 @@ export function HomePage() {
         )}
       </section>
 
-      {/* Marketplace Verification Pillars */}
-      <section className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-16">
+      {/* 6. Marketplace Verification Pillars */}
+      <motion.section
+        id="home-standards"
+        initial={{ opacity: 0, y: 14 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.12 }}
+        transition={{ duration: 0.3, ease: 'easeOut' }}
+        className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-16"
+      >
         <div className="border-t border-[#DCE3F0] pt-12">
           <div className="max-w-2xl mb-8">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Marketplace Standards</span>
             <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-[#0B1B48] mt-1">
-              Why Nigerian Property Seekers and Agencies Trust TREM
+              Why Property Seekers and Agencies Across Africa Trust TREM
             </h2>
             <p className="text-sm text-[#5A6782] mt-2">
-              Structured vetting, title documentation checks, and direct seller accountability eliminate avoidable risk in Nigerian property transactions.
+              Structured vetting, title documentation checks, and direct seller accountability eliminate avoidable risk across high-growth African real estate markets.
             </p>
           </div>
 
@@ -394,7 +601,7 @@ export function HomePage() {
               {
                 icon: ShieldCheck,
                 title: '1. Rigorous Agency & Title Vetting',
-                body: 'Every agency and vendor undergoes CAC corporate checks, SCUML compliance review, and title deed verification.',
+                body: 'Every agency and vendor undergoes corporate registry, compliance, and title deed verification.',
                 tag: 'Zero Unvetted Listings',
               },
               {
@@ -412,7 +619,7 @@ export function HomePage() {
               {
                 icon: FileCheck2,
                 title: '4. Registry Title Clarity',
-                body: 'Every property specifies C of O, Governor’s Consent, or Gazette status alongside cadastral survey file references.',
+                body: 'Every property specifies C of O, Governor’s Consent, Gazette, or national registry status alongside cadastral references.',
                 tag: 'Transparent Documentation',
               },
             ].map((pillar) => {
@@ -435,88 +642,22 @@ export function HomePage() {
             })}
           </div>
         </div>
-      </section>
+      </motion.section>
 
-      {/* Enlist Properties CTA */}
-      <section className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-16">
-        <div className="bg-[#0B1B48] text-white rounded-lg p-6 sm:p-10 border border-[#1B3688]">
-          <div className="max-w-2xl mb-8">
-            <span className="inline-block border-l-2 border-[#E8C547] pl-2.5 text-[#E8C547] text-[11px] font-bold uppercase tracking-wider">
-              Vendor & Agency Membership
-            </span>
-            <h2 className="font-display font-extrabold text-2xl sm:text-3xl mt-2">Enlist Your Properties on TREM</h2>
-            <p className="text-sm text-slate-300 mt-2">
-              Join certified real estate agencies, commercial developers, and independent property owners showcasing verified inventory to qualified buyers across Nigeria.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white text-[#0B1B48] rounded-lg p-6 flex flex-col justify-between border border-[#DCE3F0]">
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-display font-bold text-lg">{SUBSCRIPTION_PLANS.standard.name}</h3>
-                  <span className="px-2.5 py-0.5 rounded bg-[#EEF2FA] text-[#1B3688] text-xs font-bold">Up to 5 Listings</span>
-                </div>
-                <p className="text-xs text-[#5A6782] mt-1">{SUBSCRIPTION_PLANS.standard.tagline}</p>
-                <div className="mt-4 font-display font-extrabold text-3xl tabular-nums">
-                  ₦{SUBSCRIPTION_PLANS.standard.monthlyPriceNgn.toLocaleString()}
-                  <span className="text-xs font-normal text-[#5A6782]"> / month</span>
-                </div>
-                <ul className="mt-4 space-y-2 text-xs text-[#334155] border-t border-[#DCE3F0] pt-4">
-                  {SUBSCRIPTION_PLANS.standard.features.map((f) => (
-                    <li key={f} className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
-                      <span>{f}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <Link
-                to="/auth?role=vendor"
-                className="mt-6 block text-center py-2.5 px-4 rounded-md bg-[#EEF2FA] hover:bg-[#DCE3F0] text-[#0B1B48] text-xs font-bold transition-colors"
-              >
-                Enlist as Independent Vendor
-              </Link>
-            </div>
-
-            <div className="bg-[#071336] text-white rounded-lg p-6 flex flex-col justify-between border-2 border-[#E8C547]">
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-display font-bold text-lg">{SUBSCRIPTION_PLANS.premium.name}</h3>
-                  <span className="px-2.5 py-0.5 rounded bg-[#E8C547] text-[#0B1B48] text-xs font-bold">Unlimited Listings</span>
-                </div>
-                <p className="text-xs text-slate-300 mt-1">{SUBSCRIPTION_PLANS.premium.tagline}</p>
-                <div className="mt-4 font-display font-extrabold text-3xl text-[#E8C547] tabular-nums">
-                  ₦{SUBSCRIPTION_PLANS.premium.monthlyPriceNgn.toLocaleString()}
-                  <span className="text-xs font-normal text-slate-300"> / month</span>
-                </div>
-                <ul className="mt-4 space-y-2 text-xs text-slate-200 border-t border-white/15 pt-4">
-                  {SUBSCRIPTION_PLANS.premium.features.map((f) => (
-                    <li key={f} className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-[#E8C547] shrink-0" />
-                      <span>{f}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <Link
-                to="/auth?role=agency"
-                className="mt-6 block text-center py-2.5 px-4 rounded-md bg-[#E8C547] hover:bg-[#D9B330] text-[#0B1B48] text-xs font-bold transition-colors"
-              >
-                Get Started as Certified Agency
-              </Link>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Client & Agency Reviews */}
-      <section className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-16">
+      {/* 7. Client & Agency Reviews */}
+      <motion.section
+        id="home-reviews"
+        initial={{ opacity: 0, y: 14 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.12 }}
+        transition={{ duration: 0.3, ease: 'easeOut' }}
+        className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-16"
+      >
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
           <div>
             <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-[#0B1B48]">Verified Client & Agency Reviews</h2>
             <p className="text-sm text-[#5A6782] mt-1">
-              Feedback from property buyers, corporate investors, and accredited partner agencies on TREM.
+              Feedback from property buyers, diaspora investors, and accredited partner agencies on TREM.
             </p>
           </div>
           <div className="flex items-center gap-1.5 text-sm font-bold text-[#0B1B48]">
@@ -564,7 +705,7 @@ export function HomePage() {
             </div>
           ))}
         </div>
-      </section>
+      </motion.section>
     </div>
   );
 }

@@ -96,10 +96,10 @@ export const PROMOTION_PACKAGES: Record<'promo_1w' | 'promo_2w' | 'promo_1m', Pr
     priceNgn: 16500,
     popular: true,
     features: [
-      'Top 5 ranking in city & state search results',
+      'Top 5 ranking in city & regional search results',
       'Instant high-intent WhatsApp inquiry highlight',
-      'Bi-weekly Nigerian property digest feature',
-      'Targeted exposure across Lagos, Abuja & PH hubs',
+      'Bi-weekly African property digest feature',
+      'Targeted exposure across key African commercial & residential hubs',
     ],
   },
   promo_1m: {

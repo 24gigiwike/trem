@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   LayoutGrid,
   Building2,
@@ -17,6 +18,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { getNotificationsLocal, markAllNotificationsReadLocal } from '../lib/localStore';
 import { TremLogo } from './TremLogo';
+import { getVerificationMeta } from '../shared/verification';
 import type { NotificationItem } from '../shared/types';
 
 export function PortalShell({
@@ -53,6 +55,8 @@ export function PortalShell({
     }
   };
 
+  const verificationMeta = getVerificationMeta(vendorProfile?.verificationStatus);
+
   const navItems = [
     { to: '/vendor', end: true, label: 'Overview', icon: LayoutGrid },
     { to: '/vendor/properties', label: 'My Properties', icon: Building2 },
@@ -64,7 +68,8 @@ export function PortalShell({
       to: '/vendor/kyc',
       label: 'Verification & KYC',
       icon: ShieldCheck,
-      badge: vendorProfile?.verificationStatus === 'verified' ? 'Verified' : vendorProfile?.verificationStatus === 'pending' ? 'Pending' : undefined,
+      badge: vendorProfile ? verificationMeta.shortLabel : undefined,
+      badgeClass: verificationMeta.badgeClass,
     },
     { to: '/vendor/settings', label: vendorProfile?.entityType === 'agency' ? 'Agency Settings' : 'Vendor Settings', icon: Settings },
   ];
@@ -97,7 +102,7 @@ export function PortalShell({
                   <span className="truncate">{item.label}</span>
                 </span>
                 {item.badge && (
-                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#DCFCE7] text-[#15803D] shrink-0">
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${item.badgeClass || 'bg-[#DCFCE7] text-[#15803D]'}`}>
                     {item.badge}
                   </span>
                 )}
@@ -173,33 +178,41 @@ export function PortalShell({
                 )}
               </button>
 
-              {showNotifs && (
-                <div className="absolute right-0 mt-2 w-80 bg-white rounded-lg border border-[#DCE3F0] shadow-lg p-3 z-50">
-                  <div className="flex items-center justify-between pb-2 border-b border-[#DCE3F0]">
-                    <span className="font-display font-bold text-xs">Notifications</span>
-                    <button type="button" onClick={handleMarkRead} className="text-[11px] font-semibold text-[#1B3688] hover:underline">
-                      Mark all read
-                    </button>
-                  </div>
-                  <div className="max-h-64 overflow-y-auto divide-y divide-[#DCE3F0]">
-                    {notifs.length === 0 ? (
-                      <p className="py-4 text-xs text-[#5A6782] text-center">No notifications yet.</p>
-                    ) : (
-                      notifs.map((n) => (
-                        <Link
-                          key={n.id}
-                          to={n.link}
-                          onClick={() => setShowNotifs(false)}
-                          className={`block py-2.5 px-1 hover:bg-[#F4F6FA] ${!n.isRead ? 'bg-[#EEF2FA]/60' : ''}`}
-                        >
-                          <p className="text-xs font-bold text-[#0B1B48]">{n.title}</p>
-                          <p className="text-[11px] text-[#5A6782] mt-0.5">{n.body}</p>
-                        </Link>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
+              <AnimatePresence>
+                {showNotifs && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                    transition={{ duration: 0.16, ease: 'easeOut' }}
+                    className="absolute right-0 mt-2 w-80 bg-white rounded-lg border border-[#DCE3F0] shadow-lg p-3 z-50"
+                  >
+                    <div className="flex items-center justify-between pb-2 border-b border-[#DCE3F0]">
+                      <span className="font-display font-bold text-xs">Notifications</span>
+                      <button type="button" onClick={handleMarkRead} className="text-[11px] font-semibold text-[#1B3688] hover:underline">
+                        Mark all read
+                      </button>
+                    </div>
+                    <div className="max-h-64 overflow-y-auto divide-y divide-[#DCE3F0]">
+                      {notifs.length === 0 ? (
+                        <p className="py-4 text-xs text-[#5A6782] text-center">No notifications yet.</p>
+                      ) : (
+                        notifs.map((n) => (
+                          <Link
+                            key={n.id}
+                            to={n.link}
+                            onClick={() => setShowNotifs(false)}
+                            className={`block py-2.5 px-1 hover:bg-[#F4F6FA] ${!n.isRead ? 'bg-[#EEF2FA]/60' : ''}`}
+                          >
+                            <p className="text-xs font-bold text-[#0B1B48]">{n.title}</p>
+                            <p className="text-[11px] text-[#5A6782] mt-0.5">{n.body}</p>
+                          </Link>
+                        ))
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
             <button

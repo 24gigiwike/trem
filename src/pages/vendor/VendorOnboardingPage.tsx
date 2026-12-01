@@ -13,6 +13,7 @@ import {
   SUBSCRIPTION_PLANS,
 } from '../../shared/commercial';
 import { PortalShell } from '../../components/PortalShell';
+import { PriceDisplay } from '../../components/PriceDisplay';
 
 export function VendorOnboardingPage() {
   const { user, vendorProfile, signInOpen, ensureOpenRole, refreshSession } = useApp();
@@ -25,6 +26,7 @@ export function VendorOnboardingPage() {
   const [address, setAddress] = useState(vendorProfile?.address || '');
   const [city, setCity] = useState(vendorProfile?.city || 'Lagos');
   const [state, setState] = useState(vendorProfile?.state || 'Lagos');
+  const [country, setCountry] = useState(vendorProfile?.country || 'Nigeria');
 
   const [planCode, setPlanCode] = useState<'standard' | 'premium'>(entityType === 'agency' ? 'premium' : 'standard');
   const [billingMonths, setBillingMonths] = useState<1 | 3 | 6 | 12>(12);
@@ -68,6 +70,7 @@ export function VendorOnboardingPage() {
           address,
           city,
           state,
+          country: country.trim() || 'Nigeria',
         });
       }
       await refreshSession();
@@ -256,7 +259,7 @@ export function VendorOnboardingPage() {
                     className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   <div>
                     <label className="block text-xs font-bold mb-1">City *</label>
                     <input type="text" required value={city} onChange={(e) => setCity(e.target.value)} className="w-full px-3 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
@@ -264,6 +267,10 @@ export function VendorOnboardingPage() {
                   <div>
                     <label className="block text-xs font-bold mb-1">State *</label>
                     <input type="text" required value={state} onChange={(e) => setState(e.target.value)} className="w-full px-3 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Country *</label>
+                    <input type="text" required value={country} onChange={(e) => setCountry(e.target.value)} className="w-full px-3 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
                   </div>
                 </div>
               </div>
@@ -286,8 +293,13 @@ export function VendorOnboardingPage() {
                   >
                     <div className="text-xs font-bold uppercase tracking-wider opacity-80">{p.audience}</div>
                     <h3 className="font-display font-extrabold text-xl mt-1">{p.name}</h3>
-                    <div className="mt-3 font-display font-extrabold text-3xl tabular-nums">
-                      ₦{p.monthlyPriceNgn.toLocaleString()} <span className="text-xs font-normal">/ mo</span>
+                    <div className="mt-3">
+                      <PriceDisplay
+                        amountNgn={p.monthlyPriceNgn}
+                        suffix=" / mo"
+                        className="font-display font-extrabold text-3xl"
+                        usdClassName={`text-xs font-medium mt-0.5 tabular-nums ${selected ? 'text-slate-300' : 'text-[#5A6782]'}`}
+                      />
                     </div>
                     <ul className="mt-4 space-y-2 text-xs">
                       {p.features.map((f) => (
@@ -340,8 +352,12 @@ export function VendorOnboardingPage() {
                           <span>{dur.label}</span>
                           {dur.badge && <span className="px-2 py-0.5 rounded bg-[#E8C547] text-[#0B1B48] text-[10px]">{dur.badge}</span>}
                         </div>
-                        <div className="font-display font-extrabold text-xl mt-2 tabular-nums">
-                          ₦{q.netNgn.toLocaleString()}
+                        <div className="mt-2">
+                          <PriceDisplay
+                            amountNgn={q.netNgn}
+                            className="font-display font-extrabold text-xl"
+                            usdClassName={`text-[11px] font-medium tabular-nums ${active ? 'text-slate-300' : 'text-[#5A6782]'}`}
+                          />
                         </div>
                         <div className={`text-[11px] mt-0.5 ${active ? 'text-slate-300' : 'text-[#5A6782]'}`}>
                           Before 7.5% Federal VAT
@@ -411,10 +427,12 @@ export function VendorOnboardingPage() {
               </div>
 
               <div>
-                <div className="text-[10px] font-bold uppercase text-[#5A6782]">Total Payable</div>
-                <div className="font-display font-extrabold text-3xl text-[#0B1B48] tabular-nums">
-                  ₦{quote.totalNgn.toLocaleString()}
-                </div>
+                <div className="text-[10px] font-bold uppercase text-[#5A6782]">Total Payable (Settled in NGN)</div>
+                <PriceDisplay
+                  amountNgn={quote.totalNgn}
+                  className="font-display font-extrabold text-3xl text-[#0B1B48]"
+                  usdClassName="text-xs font-medium text-[#5A6782] mt-0.5 tabular-nums"
+                />
               </div>
 
               {error && <p className="text-xs font-bold text-red-600">{error}</p>}
@@ -517,8 +535,8 @@ export function VendorOnboardingPage() {
               )}
 
               {kycSubmitted ? (
-                <div className="p-4 rounded-md bg-[#DCFCE7] text-[#15803D] text-xs font-bold flex items-center justify-between gap-3">
-                  <span>Documents saved and verified in your local vendor workspace.</span>
+                <div className="p-4 rounded-md bg-[#FEF9C3] border border-[#E8C547] text-[#0B1B48] text-xs font-bold flex flex-wrap items-center justify-between gap-3">
+                  <span>Documents submitted and set to Pending Verification for compliance review.</span>
                   <button type="button" onClick={() => navigate('/vendor')} className="px-4 py-2 rounded-md bg-[#0B1B48] text-white">
                     Go to Vendor Dashboard
                   </button>

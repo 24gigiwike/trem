@@ -1,5 +1,6 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { SubscriptionRecord, UserAccount, VendorProfile } from '../shared/types';
+import { getConfiguredNgnPerUsd, setConfiguredNgnPerUsd } from '../shared/currency';
 import {
   ensureOpenWorkspaceUser,
   getActiveSessionUser,
@@ -20,6 +21,7 @@ interface AppContextValue {
   subscription: SubscriptionRecord | null;
   unreadNotifications: number;
   savedIds: string[];
+  ngnPerUsd: number | null;
   loadingSession: boolean;
   signInOpen: (input: {
     email: string;
@@ -61,6 +63,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [subscription, setSubscription] = useState<SubscriptionRecord | null>(initialState.subscription);
   const [unreadNotifications, setUnreadNotifications] = useState(initialState.unreadNotifications);
   const [savedIds, setSavedIds] = useState<string[]>(initialState.savedIds);
+  const [ngnPerUsd, setNgnPerUsd] = useState<number | null>(() => getConfiguredNgnPerUsd());
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/public/exchange-rate')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { ngnPerUsd?: number | null; source?: string } | null) => {
+        if (!active || !data || !('ngnPerUsd' in data)) return;
+        const rate = data.ngnPerUsd ?? null;
+        setConfiguredNgnPerUsd(rate, data.source);
+        setNgnPerUsd(getConfiguredNgnPerUsd());
+      })
+      .catch(() => {
+        // Keep central frontend config if API route is offline
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const syncFromUser = useCallback((nextUser: UserAccount | null) => {
     const ctx = getContextForUser(nextUser);
@@ -189,6 +210,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         subscription,
         unreadNotifications,
         savedIds,
+        ngnPerUsd,
         loadingSession: false,
         signInOpen,
         registerOpen,

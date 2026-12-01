@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { CheckCircle2, ShieldCheck, FileCheck, CalendarCheck2, Sparkles } from 'lucide-react';
 import { PROMOTION_PACKAGES, SUBSCRIPTION_PLANS } from '../../shared/commercial';
+import { PriceDisplay } from '../../components/PriceDisplay';
 
 export function PricingPage() {
   return (
@@ -11,7 +12,7 @@ export function PricingPage() {
           Transparent Membership & Promotion Pricing
         </h1>
         <p className="text-sm text-[#5A6782] mt-2">
-          Subscribe to enlist title-verified properties, receive direct buyer inquiries across Nigeria, and amplify priority listings.
+          Subscribe to enlist title-verified properties, receive direct buyer inquiries across Africa and the diaspora, and amplify priority listings.
         </p>
       </div>
 
@@ -40,12 +41,16 @@ export function PricingPage() {
                 <h2 className="font-display font-extrabold text-2xl mt-2">{plan.name}</h2>
                 <p className={`text-xs mt-1 ${isPremium ? 'text-slate-300' : 'text-[#5A6782]'}`}>{plan.tagline}</p>
 
-                <div className="mt-5 font-display font-extrabold text-4xl tabular-nums">
-                  ₦{plan.monthlyPriceNgn.toLocaleString()}
-                  <span className={`text-sm font-normal ${isPremium ? 'text-slate-300' : 'text-[#5A6782]'}`}> / month</span>
+                <div className="mt-5">
+                  <PriceDisplay
+                    amountNgn={plan.monthlyPriceNgn}
+                    suffix=" / month"
+                    className="font-display font-extrabold text-4xl"
+                    usdClassName={`text-xs font-semibold mt-1 ${isPremium ? 'text-slate-300' : 'text-[#5A6782]'}`}
+                  />
                 </div>
-                <p className={`text-xs mt-1 ${isPremium ? 'text-slate-300' : 'text-[#5A6782]'}`}>
-                  Discounts available on 3, 6, and 12-month billing cycles (+7.5% statutory VAT).
+                <p className={`text-xs mt-1.5 ${isPremium ? 'text-slate-300' : 'text-[#5A6782]'}`}>
+                  Discounts available on 3, 6, and 12-month billing cycles (+7.5% statutory VAT, settled in NGN).
                 </p>
 
                 <ul className="mt-6 space-y-2.5 text-xs pt-4 border-t border-current/15">
@@ -94,8 +99,12 @@ export function PricingPage() {
                     {pkg.tierLabel}
                   </span>
                   <h3 className="font-display font-bold text-xl text-[#0B1B48] mt-2">{pkg.durationLabel}</h3>
-                  <div className="mt-3 font-display font-extrabold text-3xl text-[#0B1B48] tabular-nums">
-                    ₦{pkg.priceNgn.toLocaleString()}
+                  <div className="mt-3">
+                    <PriceDisplay
+                      amountNgn={pkg.priceNgn}
+                      className="font-display font-extrabold text-3xl text-[#0B1B48]"
+                      usdClassName="text-xs font-medium text-[#5A6782] mt-0.5"
+                    />
                   </div>
                   <ul className="mt-4 space-y-2 text-xs text-[#334155] pt-3 border-t border-[#DCE3F0]">
                     {pkg.features.map((f) => (
@@ -197,11 +206,11 @@ export function LegalTrustPage() {
         <div className="space-y-3 text-xs text-[#334155]">
           <div>
             <strong className="text-[#0B1B48]">How do subscriptions work?</strong>
-            <p>Standard (₦5,000/mo) supports up to 5 concurrent listings. Premium (₦9,500/mo) unlocks unlimited inventory and priority agency microsite placement.</p>
+            <p>Standard (₦5,000/mo) supports up to 5 concurrent listings. Premium (₦9,500/mo) unlocks unlimited inventory and priority agency microsite placement. Indicative USD equivalents are shown for international reference while billing settles in NGN.</p>
           </div>
           <div>
             <strong className="text-[#0B1B48]">Can buyers schedule remote video walkthroughs before visiting in person?</strong>
-            <p>Yes. Every listing supports in-person or live video walkthrough inspection requests routed straight to the verified vendor.</p>
+            <p>Yes. Every listing supports in-person or live video walkthrough inspection requests routed straight to the vendor or brokerage.</p>
           </div>
         </div>
       </section>
