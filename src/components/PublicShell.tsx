@@ -79,6 +79,9 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
             <Link to="/explore?category=land_banking" className="whitespace-nowrap shrink-0 transition-colors hover:text-[#E8C547]">
               Land Banking
             </Link>
+            <Link to="/explore?purpose=shortlet" className="whitespace-nowrap shrink-0 transition-colors hover:text-[#E8C547]">
+              Shortlets
+            </Link>
             <Link to="/agencies" className="whitespace-nowrap shrink-0 transition-colors hover:text-[#E8C547]">
               Agencies
             </Link>
@@ -196,6 +199,8 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
               <li><Link to="/explore?category=commercial" className="hover:text-white">Commercial Buildings</Link></li>
               <li><Link to="/explore?category=land_banking" className="hover:text-white">Land Banking</Link></li>
               <li><Link to="/explore?category=buy_build" className="hover:text-white">Buy and Build</Link></li>
+              <li><Link to="/explore?purpose=rent" className="hover:text-white">Long-Term Rentals</Link></li>
+              <li><Link to="/explore?purpose=shortlet" className="hover:text-white">Shortlet Apartments</Link></li>
             </ul>
           </div>
 

@@ -11,16 +11,19 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Compass,
   Cpu,
   ExternalLink,
   MapPin,
   Maximize2,
   MessageCircle,
+  Moon,
   Phone,
   Play,
   Share2,
   Sparkles,
+  Users,
   Wrench,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -104,6 +107,13 @@ export function PropertyDetailPage() {
     setFormErr('');
     setSubmittedMsg('');
 
+    const enquiryPurpose =
+      property.purpose === 'shortlet'
+        ? 'Shortlet Stay Enquiry'
+        : property.purpose === 'rent'
+        ? 'Long-Term Rental Enquiry'
+        : 'Property Inspection & Acquisition';
+
     createEnquiryLocal({
       propertyId: property.id,
       vendorId: vendor.id,
@@ -115,7 +125,7 @@ export function PropertyDetailPage() {
       inspectionDate,
       inspectionSession,
       tourPreference,
-      purpose: 'Property Inspection & Acquisition',
+      purpose: enquiryPurpose,
       message: message || `Inspection booking for ${property.refCode} (${tourPreference})`,
     });
 
@@ -133,7 +143,7 @@ export function PropertyDetailPage() {
           inspectionDate,
           inspectionSession,
           tourPreference,
-          purpose: 'Property Inspection & Acquisition',
+          purpose: enquiryPurpose,
           message: message || `Inspection booking for ${property.refCode} (${tourPreference})`,
         }),
       });
@@ -141,7 +151,11 @@ export function PropertyDetailPage() {
       // Already saved locally
     }
 
-    setSubmittedMsg(`Inspection slot requested for ${property.refCode}. ${vendor.businessName} has been notified.`);
+    setSubmittedMsg(
+      property.purpose === 'shortlet'
+        ? `Stay enquiry sent for ${property.refCode}. ${vendor.businessName} will confirm availability directly.`
+        : `Inspection slot requested for ${property.refCode}. ${vendor.businessName} has been notified.`
+    );
     setMessage('');
     setSubmitting(false);
   };
@@ -224,6 +238,21 @@ export function PropertyDetailPage() {
         <div>
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider mb-2">
             <span className="px-2 py-0.5 rounded bg-[#EEF2FA] text-[#1B3688]">{property.category.replace('_', ' ')}</span>
+            <span
+              className={`px-2 py-0.5 rounded ${
+                property.purpose === 'shortlet'
+                  ? 'bg-[#FEF9C3] text-[#0B1B48] border border-[#E8C547]'
+                  : 'bg-[#0B1B48] text-white'
+              }`}
+            >
+              {property.purpose === 'shortlet'
+                ? 'Shortlet Apartment'
+                : property.purpose === 'rent'
+                ? 'Long-Term Rent'
+                : property.purpose === 'lease'
+                ? 'Commercial Lease'
+                : 'For Sale'}
+            </span>
             <span className="px-2 py-0.5 rounded bg-[#DCFCE7] text-[#15803D]">{property.titleDocType}</span>
             <span className="font-mono text-[#5A6782]">Ref: {property.refCode}</span>
           </div>
@@ -237,7 +266,9 @@ export function PropertyDetailPage() {
         </div>
 
         <div className="lg:text-right shrink-0">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A6782]">Direct Vendor Valuation</span>
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A6782]">
+            {property.purpose === 'shortlet' ? 'Shortlet Accommodation Rate' : 'Direct Vendor Valuation'}
+          </span>
           <PriceDisplay
             amountNgn={property.priceNgn}
             suffix={property.priceUnit && property.priceUnit !== 'Outright' ? ` / ${property.priceUnit}` : ''}
@@ -245,7 +276,13 @@ export function PropertyDetailPage() {
             usdClassName="text-xs font-semibold text-[#1B3688] mt-0.5"
           />
           <div className="text-xs text-[#5A6782] mt-0.5">
-            {property.priceUnit === 'Outright' ? 'Outright Purchase Valuation (NGN Primary)' : 'Listed Nigerian Naira Rate'}
+            {property.purpose === 'shortlet'
+              ? `Listed Shortlet Rate (${property.priceUnit || 'Per Night'})`
+              : property.purpose === 'rent'
+              ? `Long-Term Rental Rate (${property.priceUnit || 'Per Year'})`
+              : property.priceUnit === 'Outright'
+              ? 'Outright Purchase Valuation (NGN Primary)'
+              : 'Listed Nigerian Naira Rate'}
           </div>
         </div>
       </div>
@@ -422,6 +459,108 @@ export function PropertyDetailPage() {
             </div>
           </div>
 
+          {property.purpose === 'shortlet' && (
+            <div className="bg-white rounded-lg border border-[#DCE3F0] p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#DCE3F0]">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#1B3688]">
+                    Shortlet Accommodation Terms
+                  </span>
+                  <h2 className="font-display font-bold text-lg text-[#0B1B48]">
+                    Guest Capacity, Stay Rules &amp; Rates
+                  </h2>
+                </div>
+                <span className="px-2.5 py-1 rounded bg-[#FEF9C3] text-[#0B1B48] border border-[#E8C547] text-xs font-bold">
+                  {property.priceUnit || 'Per Night'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#5A6782]">
+                    <Users className="w-3.5 h-3.5 text-[#1B3688]" />
+                    <span>Max Guests</span>
+                  </div>
+                  <div className="font-display font-bold text-sm text-[#0B1B48] mt-1 tabular-nums">
+                    Up to {property.shortletDetails?.maxGuests || 2} Guests
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#5A6782]">
+                    <Moon className="w-3.5 h-3.5 text-[#1B3688]" />
+                    <span>Minimum Stay</span>
+                  </div>
+                  <div className="font-display font-bold text-sm text-[#0B1B48] mt-1 tabular-nums">
+                    {property.shortletDetails?.minStayNights || 1}{' '}
+                    {(property.shortletDetails?.minStayNights || 1) === 1 ? 'Night' : 'Nights'}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#5A6782]">
+                    <Clock className="w-3.5 h-3.5 text-[#1B3688]" />
+                    <span>Check-In</span>
+                  </div>
+                  <div className="font-display font-bold text-sm text-[#0B1B48] mt-1 tabular-nums">
+                    {property.shortletDetails?.checkInTime || '2:00 PM'}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#5A6782]">
+                    <Clock className="w-3.5 h-3.5 text-[#1B3688]" />
+                    <span>Check-Out</span>
+                  </div>
+                  <div className="font-display font-bold text-sm text-[#0B1B48] mt-1 tabular-nums">
+                    {property.shortletDetails?.checkOutTime || '12:00 PM'}
+                  </div>
+                </div>
+              </div>
+
+              {(property.shortletDetails?.weeklyRateNgn || property.shortletDetails?.monthlyRateNgn) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  {property.shortletDetails?.weeklyRateNgn ? (
+                    <div className="p-3 rounded-md bg-[#EEF2FA] border border-[#DCE3F0] flex items-center justify-between gap-3">
+                      <span className="text-xs font-bold text-[#0B1B48]">Weekly Stay Rate</span>
+                      <PriceDisplay
+                        amountNgn={property.shortletDetails.weeklyRateNgn}
+                        suffix=" / Week"
+                        className="font-display font-bold text-sm text-[#0B1B48]"
+                        usdClassName="text-[11px] text-[#5A6782]"
+                      />
+                    </div>
+                  ) : null}
+                  {property.shortletDetails?.monthlyRateNgn ? (
+                    <div className="p-3 rounded-md bg-[#EEF2FA] border border-[#DCE3F0] flex items-center justify-between gap-3">
+                      <span className="text-xs font-bold text-[#0B1B48]">Monthly Stay Rate</span>
+                      <PriceDisplay
+                        amountNgn={property.shortletDetails.monthlyRateNgn}
+                        suffix=" / Month"
+                        className="font-display font-bold text-sm text-[#0B1B48]"
+                        usdClassName="text-[11px] text-[#5A6782]"
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              )}
+
+              <div className="p-3.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-xs text-[#334155] space-y-1">
+                <div className="font-bold text-[#0B1B48]">Availability &amp; Reservation Note</div>
+                {(property.shortletDetails?.availableFrom || property.shortletDetails?.availableTo) && (
+                  <p className="font-semibold text-[#1B3688]">
+                    Vendor-listed window: {property.shortletDetails.availableFrom || 'Open'}{' '}
+                    {property.shortletDetails.availableTo ? `to ${property.shortletDetails.availableTo}` : 'onwards'}
+                  </p>
+                )}
+                <p className="text-[#5A6782]">
+                  {property.shortletDetails?.availabilityNote ||
+                    'Availability is managed directly by the vendor/host. Submit an enquiry or message on WhatsApp to confirm your dates.'}
+                </p>
+              </div>
+            </div>
+          )}
+
           <div className="bg-white rounded-lg border border-[#DCE3F0] p-5 sm:p-6 space-y-5">
             <div>
               <h2 className="font-display font-bold text-lg text-[#0B1B48] mb-2">Executive Property Overview</h2>
@@ -546,11 +685,15 @@ export function PropertyDetailPage() {
           </div>
 
           <form onSubmit={handleBookInspection} className="bg-white rounded-lg border border-[#DCE3F0] p-5 space-y-3">
-            <h3 className="font-display font-bold text-base text-[#0B1B48]">Schedule Private Inspection</h3>
+            <h3 className="font-display font-bold text-base text-[#0B1B48]">
+              {property.purpose === 'shortlet' ? 'Enquire About Shortlet Stay' : 'Schedule Private Inspection'}
+            </h3>
 
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[10px] font-bold uppercase text-[#5A6782] mb-1">Preferred Date</label>
+                <label className="block text-[10px] font-bold uppercase text-[#5A6782] mb-1">
+                  {property.purpose === 'shortlet' ? 'Preferred Check-In' : 'Preferred Date'}
+                </label>
                 <input
                   type="date"
                   required
@@ -641,7 +784,11 @@ export function PropertyDetailPage() {
               disabled={submitting}
               className="w-full py-2.5 px-4 rounded-md bg-[#E8C547] hover:bg-[#D9B330] text-[#0B1B48] font-bold text-xs transition-colors"
             >
-              {submitting ? 'Confirming Slot...' : 'Confirm Inspection Slot'}
+              {submitting
+                ? 'Submitting...'
+                : property.purpose === 'shortlet'
+                ? 'Send Stay Enquiry'
+                : 'Confirm Inspection Slot'}
             </button>
           </form>
         </aside>

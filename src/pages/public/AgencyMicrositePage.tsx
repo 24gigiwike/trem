@@ -206,7 +206,14 @@ export function AgencyMicrositePage() {
     );
   }
 
-  const visibleProps = catFilter === 'all' ? properties : properties.filter((p) => p.category === catFilter);
+  const visibleProps =
+    catFilter === 'all'
+      ? properties
+      : catFilter === 'purpose:shortlet'
+      ? properties.filter((p) => p.purpose === 'shortlet')
+      : catFilter === 'purpose:rent'
+      ? properties.filter((p) => p.purpose === 'rent')
+      : properties.filter((p) => p.category === catFilter);
   const agencyVerMeta = getVerificationMeta(agency.verificationStatus);
 
   return (
@@ -393,6 +400,8 @@ export function AgencyMicrositePage() {
               { key: 'commercial', label: 'Commercial' },
               { key: 'land_banking', label: 'Land Banking' },
               { key: 'buy_build', label: 'Buy & Build' },
+              { key: 'purpose:rent', label: 'Long-Term Rent' },
+              { key: 'purpose:shortlet', label: 'Shortlets' },
             ].map((t) => (
               <button
                 key={t.key}

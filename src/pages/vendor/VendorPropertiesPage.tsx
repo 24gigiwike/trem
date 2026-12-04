@@ -56,8 +56,19 @@ export function VendorPropertiesPage() {
 
   const exportCsv = () => {
     const rows = [
-      ['RefCode', 'Title', 'Category', 'State', 'Country', 'PriceNGN', 'Status', 'Views'],
-      ...properties.map((p) => [p.refCode, `"${p.title.replace(/"/g, '""')}"`, p.category, p.state, p.country || 'Nigeria', p.priceNgn, p.status, p.viewsCount]),
+      ['RefCode', 'Title', 'Category', 'Arrangement', 'State', 'Country', 'PriceNGN', 'PriceUnit', 'Status', 'Views'],
+      ...properties.map((p) => [
+        p.refCode,
+        `"${p.title.replace(/"/g, '""')}"`,
+        p.category,
+        p.purpose,
+        p.state,
+        p.country || 'Nigeria',
+        p.priceNgn,
+        p.priceUnit || 'Outright',
+        p.status,
+        p.viewsCount,
+      ]),
     ];
     const blob = new Blob([rows.map((r) => r.join(',')).join('\n')], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -70,7 +81,9 @@ export function VendorPropertiesPage() {
 
   const filtered = properties.filter((p) => {
     if (statusTab !== 'all' && p.status !== statusTab) return false;
-    if (catFilter !== 'all' && p.category !== catFilter) return false;
+    if (catFilter === 'purpose:shortlet' && p.purpose !== 'shortlet') return false;
+    else if (catFilter === 'purpose:rent' && p.purpose !== 'rent') return false;
+    else if (catFilter !== 'all' && !catFilter.startsWith('purpose:') && p.category !== catFilter) return false;
     if (query.trim()) {
       const q = query.trim().toLowerCase();
       return p.title.toLowerCase().includes(q) || p.refCode.toLowerCase().includes(q) || p.address.toLowerCase().includes(q);
@@ -153,11 +166,13 @@ export function VendorPropertiesPage() {
               onChange={(e) => setCatFilter(e.target.value)}
               className="px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-xs font-semibold"
             >
-              <option value="all">All Asset Classes</option>
+              <option value="all">All Asset Classes &amp; Arrangements</option>
               <option value="residential">Residential</option>
               <option value="commercial">Commercial</option>
               <option value="land_banking">Land Banking</option>
               <option value="buy_build">Buy & Build</option>
+              <option value="purpose:rent">Long-Term Rentals</option>
+              <option value="purpose:shortlet">Shortlet Apartments</option>
             </select>
           </div>
         </div>
@@ -220,6 +235,14 @@ export function VendorPropertiesPage() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold uppercase">
                       <span className="px-2 py-0.5 rounded bg-[#EEF2FA] text-[#1B3688]">{prop.category.replace('_', ' ')}</span>
+                      {prop.purpose === 'shortlet' && (
+                        <span className="px-2 py-0.5 rounded bg-[#FEF9C3] text-[#0B1B48] border border-[#E8C547]">
+                          Shortlet
+                        </span>
+                      )}
+                      {prop.purpose === 'rent' && (
+                        <span className="px-2 py-0.5 rounded bg-[#0B1B48] text-white">Long-Term Rent</span>
+                      )}
                       <span className="font-mono text-[#5A6782]">REF: {prop.refCode}</span>
                       <span
                         className={`px-2 py-0.5 rounded ${
@@ -239,6 +262,9 @@ export function VendorPropertiesPage() {
                     <h3 className="font-display font-bold text-base text-[#0B1B48] truncate mt-1">{prop.title}</h3>
                     <p className="text-xs text-[#5A6782] truncate">
                       {prop.address}{prop.country && prop.country !== 'Nigeria' ? `, ${prop.country}` : ''}
+                      {prop.purpose === 'shortlet' && prop.shortletDetails
+                        ? ` · Max ${prop.shortletDetails.maxGuests} Guests · Min ${prop.shortletDetails.minStayNights} Night(s)`
+                        : ''}
                     </p>
                     {prop.moderationNote && (
                       <p className="text-[11px] text-amber-700 mt-1">Moderation Note: {prop.moderationNote}</p>
@@ -250,6 +276,7 @@ export function VendorPropertiesPage() {
                   <div className="text-left lg:text-right">
                     <PriceDisplay
                       amountNgn={prop.priceNgn}
+                      suffix={prop.priceUnit && prop.priceUnit !== 'Outright' ? ` / ${prop.priceUnit}` : ''}
                       className="font-display font-extrabold text-base text-[#0B1B48]"
                       usdClassName="text-[11px] font-medium text-[#5A6782] tabular-nums"
                     />

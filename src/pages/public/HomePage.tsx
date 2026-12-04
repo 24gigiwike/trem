@@ -29,6 +29,7 @@ export function HomePage() {
   const initialData = queryLocalProperties({ limit: 4, sort: 'featured' });
   const [featured, setFeatured] = useState<PropertyListing[]>(initialData.items);
   const [counts, setCounts] = useState<Record<string, number>>(initialData.categoryCounts);
+  const [purposeCounts, setPurposeCounts] = useState<Record<string, number>>(initialData.purposeCounts);
   const [loading, setLoading] = useState(false);
   const [heroIndex, setHeroIndex] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
@@ -38,15 +39,19 @@ export function HomePage() {
   const [category, setCategory] = useState('all');
   const [maxPrice, setMaxPrice] = useState('');
   const [titleDoc, setTitleDoc] = useState('all');
+  const [guests, setGuests] = useState('0');
 
   useEffect(() => {
     const local = queryLocalProperties({ limit: 4, sort: 'featured' });
     setFeatured(local.items);
     setCounts(local.categoryCounts);
+    setPurposeCounts(local.purposeCounts);
 
-    apiFetch<{ items: PropertyListing[]; categoryCounts: Record<string, number> }>(
-      '/api/public/properties?limit=4&sort=featured'
-    )
+    apiFetch<{
+      items: PropertyListing[];
+      categoryCounts: Record<string, number>;
+      purposeCounts?: Record<string, number>;
+    }>('/api/public/properties?limit=4&sort=featured')
       .then((res) => {
         if (res.items && res.items.length > 0 && local.items.length <= 6) {
           setFeatured(local.items.length > 0 ? local.items : res.items);
@@ -57,6 +62,14 @@ export function HomePage() {
             commercial: Math.max(prev.commercial || 0, res.categoryCounts.commercial || 0),
             land_banking: Math.max(prev.land_banking || 0, res.categoryCounts.land_banking || 0),
             buy_build: Math.max(prev.buy_build || 0, res.categoryCounts.buy_build || 0),
+          }));
+        }
+        if (res.purposeCounts) {
+          setPurposeCounts((prev) => ({
+            buy: Math.max(prev.buy || 0, res.purposeCounts?.buy || 0),
+            rent: Math.max(prev.rent || 0, res.purposeCounts?.rent || 0),
+            shortlet: Math.max(prev.shortlet || 0, res.purposeCounts?.shortlet || 0),
+            lease: Math.max(prev.lease || 0, res.purposeCounts?.lease || 0),
           }));
         }
       })
@@ -79,7 +92,11 @@ export function HomePage() {
     if (category !== 'all') params.set('category', category);
     if (purpose !== 'all') params.set('purpose', purpose);
     if (maxPrice) params.set('maxPrice', maxPrice);
-    if (titleDoc !== 'all') params.set('titleDoc', titleDoc);
+    if (purpose === 'shortlet') {
+      if (guests !== '0') params.set('guests', guests);
+    } else if (titleDoc !== 'all') {
+      params.set('titleDoc', titleDoc);
+    }
     navigate(`/explore?${params.toString()}`);
   };
 
@@ -260,6 +277,12 @@ export function HomePage() {
               )}
             </div>
           </div>
+
+          <div className="mt-8 pt-6 border-t border-white/10">
+            <p className="font-display font-bold text-sm sm:text-base text-[#E8C547] leading-relaxed max-w-4xl">
+              Don’t get stuck with limited options. Explore The Real Estate Marketplace to find properties that suit your desire, budget, location and purpose.
+            </p>
+          </div>
         </div>
       </section>
 
@@ -270,7 +293,8 @@ export function HomePage() {
             <div className="flex flex-wrap items-center gap-1.5 mb-4 pb-3 border-b border-[#DCE3F0]">
               {[
                 { key: 'buy', label: 'Buy Outright' },
-                { key: 'rent', label: 'Rent & Lease' },
+                { key: 'rent', label: 'Long-Term Rent' },
+                { key: 'shortlet', label: 'Shortlet Apartments' },
                 { key: 'land_banking', label: 'Land Banking' },
                 { key: 'buy_build', label: 'Buy & Build' },
                 { key: 'jv', label: 'Joint Venture (JV)' },
@@ -333,17 +357,37 @@ export function HomePage() {
               </div>
 
               <div className="lg:col-span-2">
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-[#5A6782] mb-1">Title Document</label>
-                <select
-                  value={titleDoc}
-                  onChange={(e) => setTitleDoc(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm focus:outline-none focus:border-[#0B1B48]"
-                >
-                  <option value="all">All Verified Titles</option>
-                  <option value="Certificate of Occupancy">Certificate of Occupancy (C of O)</option>
-                  <option value="Governor">Governor&apos;s Consent</option>
-                  <option value="Gazette">Government Gazette</option>
-                </select>
+                {purpose === 'shortlet' ? (
+                  <>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-[#5A6782] mb-1">Guest Capacity</label>
+                    <select
+                      value={guests}
+                      onChange={(e) => setGuests(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm focus:outline-none focus:border-[#0B1B48]"
+                    >
+                      <option value="0">Any Guests</option>
+                      <option value="1">1+ Guest</option>
+                      <option value="2">2+ Guests</option>
+                      <option value="4">4+ Guests</option>
+                      <option value="6">6+ Guests</option>
+                      <option value="8">8+ Guests</option>
+                    </select>
+                  </>
+                ) : (
+                  <>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-[#5A6782] mb-1">Title Document</label>
+                    <select
+                      value={titleDoc}
+                      onChange={(e) => setTitleDoc(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm focus:outline-none focus:border-[#0B1B48]"
+                    >
+                      <option value="all">All Verified Titles</option>
+                      <option value="Certificate of Occupancy">Certificate of Occupancy (C of O)</option>
+                      <option value="Governor">Governor&apos;s Consent</option>
+                      <option value="Gazette">Government Gazette</option>
+                    </select>
+                  </>
+                )}
               </div>
 
               <div className="lg:col-span-1 flex items-end">
@@ -360,6 +404,8 @@ export function HomePage() {
             <div className="mt-3 pt-3 border-t border-[#DCE3F0] flex flex-wrap items-center gap-2 text-xs">
               <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6782]">Quick Filters:</span>
               {[
+                { label: 'Shortlet Apartments', url: '/explore?purpose=shortlet' },
+                { label: 'Long-Term Rentals', url: '/explore?purpose=rent' },
                 { label: 'Certificate of Occupancy', url: '/explore?titleDoc=Certificate+of+Occupancy' },
                 { label: 'Lekki Phase 1', url: '/explore?q=Lekki' },
                 { label: 'Maitama Abuja', url: '/explore?q=Maitama' },
@@ -540,6 +586,54 @@ export function HomePage() {
               </div>
             </Link>
           ))}
+        </div>
+
+        <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-5">
+          <Link
+            to="/explore?purpose=rent"
+            className="group bg-white rounded-lg border border-[#DCE3F0] p-5 flex items-center justify-between gap-4 hover:border-[#0B1B48] transition-colors"
+          >
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded bg-[#EEF2FA] text-[#1B3688] text-[10px] font-bold uppercase tracking-wider">
+                  Rental Arrangement
+                </span>
+                <span className="text-[11px] font-bold text-[#5A6782] tabular-nums">
+                  {purposeCounts.rent ?? 0} Live Listings
+                </span>
+              </div>
+              <h3 className="font-display font-bold text-base text-[#0B1B48] mt-1.5">Long-Term Rentals</h3>
+              <p className="text-xs text-[#5A6782] mt-1">
+                Annual residential tenancies and multi-year serviced commercial leases across vetted estates.
+              </p>
+            </div>
+            <span className="w-8 h-8 rounded-md bg-[#0B1B48] text-white flex items-center justify-center group-hover:bg-[#E8C547] group-hover:text-[#0B1B48] transition-colors shrink-0">
+              <ArrowUpRight className="w-4 h-4" />
+            </span>
+          </Link>
+
+          <Link
+            to="/explore?purpose=shortlet"
+            className="group bg-white rounded-lg border border-[#DCE3F0] p-5 flex items-center justify-between gap-4 hover:border-[#0B1B48] transition-colors"
+          >
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded bg-[#FEF9C3] text-[#0B1B48] border border-[#E8C547] text-[10px] font-bold uppercase tracking-wider">
+                  Temporary Stay
+                </span>
+                <span className="text-[11px] font-bold text-[#5A6782] tabular-nums">
+                  {purposeCounts.shortlet ?? 0} Live Listings
+                </span>
+              </div>
+              <h3 className="font-display font-bold text-base text-[#0B1B48] mt-1.5">Shortlet Apartments</h3>
+              <p className="text-xs text-[#5A6782] mt-1">
+                Furnished nightly, weekly, and monthly accommodation with clear guest capacity and stay terms.
+              </p>
+            </div>
+            <span className="w-8 h-8 rounded-md bg-[#0B1B48] text-white flex items-center justify-center group-hover:bg-[#E8C547] group-hover:text-[#0B1B48] transition-colors shrink-0">
+              <ArrowUpRight className="w-4 h-4" />
+            </span>
+          </Link>
         </div>
 
         <div className="mt-8 text-center">

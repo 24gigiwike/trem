@@ -1,7 +1,7 @@
 export type UserRole = 'seeker' | 'vendor' | 'agency' | 'admin';
 
 export type PropertyCategory = 'residential' | 'commercial' | 'land_banking' | 'buy_build';
-export type PropertyPurpose = 'buy' | 'rent' | 'lease' | 'land_banking' | 'buy_build' | 'jv';
+export type PropertyPurpose = 'buy' | 'rent' | 'shortlet' | 'lease' | 'land_banking' | 'buy_build' | 'jv';
 export type PropertyStatus = 'draft' | 'pending_review' | 'published' | 'rejected' | 'suspended' | 'sold';
 export type VerificationStatus = 'unverified' | 'pending' | 'under_review' | 'verified' | 'rejected';
 export type FeatureCategory = 'infrastructure' | 'amenity';
@@ -82,6 +82,19 @@ export interface KycDocument {
   createdAt: string;
 }
 
+export interface ShortletDetails {
+  ratePeriod: 'night' | 'week' | 'month';
+  weeklyRateNgn?: number;
+  monthlyRateNgn?: number;
+  maxGuests: number;
+  minStayNights: number;
+  checkInTime: string;
+  checkOutTime: string;
+  availableFrom?: string;
+  availableTo?: string;
+  availabilityNote?: string;
+}
+
 export interface PropertyListing {
   id: string;
   refCode: string;
@@ -100,6 +113,7 @@ export interface PropertyListing {
   description: string;
   priceNgn: number;
   priceUnit: string;
+  shortletDetails?: ShortletDetails | null;
   address: string;
   corridor: string;
   lga: string;

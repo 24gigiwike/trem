@@ -10,6 +10,7 @@ import type {
   PropertyListing,
   PropertyPurpose,
   PropertyStatus,
+  ShortletDetails,
   SubscriptionRecord,
   UserAccount,
   VendorProfile,
@@ -1233,6 +1234,7 @@ export function queryLocalProperties(params: {
   purpose?: string;
   titleDoc?: string;
   beds?: number;
+  guests?: number;
   minPrice?: number;
   maxPrice?: number;
   verifiedOnly?: boolean;
@@ -1263,8 +1265,18 @@ export function queryLocalProperties(params: {
     land_banking: 0,
     buy_build: 0,
   };
+  const purposeCounts: Record<string, number> = {
+    buy: 0,
+    rent: 0,
+    shortlet: 0,
+    lease: 0,
+    land_banking: 0,
+    buy_build: 0,
+    jv: 0,
+  };
   for (const p of published) {
     categoryCounts[p.category] = (categoryCounts[p.category] || 0) + 1;
+    purposeCounts[p.purpose] = (purposeCounts[p.purpose] || 0) + 1;
   }
 
   let filtered = published.filter((p) => {
@@ -1279,6 +1291,10 @@ export function queryLocalProperties(params: {
       if (!p.titleDocType.toLowerCase().includes(params.titleDoc.toLowerCase())) return false;
     }
     if (params.beds && params.beds > 0 && p.bedrooms < params.beds) return false;
+    if (params.guests && params.guests > 0) {
+      const maxGuests = p.shortletDetails?.maxGuests || 0;
+      if (maxGuests < params.guests) return false;
+    }
     if (params.minPrice && p.priceNgn < params.minPrice) return false;
     if (params.maxPrice && p.priceNgn > params.maxPrice) return false;
     if (params.verifiedOnly && !p.vendorVerified) return false;
@@ -1307,7 +1323,7 @@ export function queryLocalProperties(params: {
   const start = (page - 1) * limit;
   const items = filtered.slice(start, start + limit);
 
-  return { items, total, page, totalPages, categoryCounts };
+  return { items, total, page, totalPages, categoryCounts, purposeCounts };
 }
 
 export function getLocalPropertyDetail(idOrRef: string) {
@@ -1559,6 +1575,7 @@ export function saveVendorPropertyLocal(
     description: string;
     priceNgn: number;
     priceUnit: string;
+    shortletDetails?: ShortletDetails | null;
     address: string;
     corridor: string;
     lga: string;
@@ -1589,6 +1606,7 @@ export function saveVendorPropertyLocal(
   const normalizedFeatures = normalizeFeaturesList(payload.features, payload.amenities);
   const syncedAmenities =
     normalizedFeatures.length > 0 ? normalizedFeatures.map((f) => f.name) : payload.amenities;
+  const sanitizedShortlet = payload.purpose === 'shortlet' ? payload.shortletDetails ?? null : null;
 
   let score = 20;
   if (payload.title.trim().length >= 10) score += 10;
@@ -1607,6 +1625,7 @@ export function saveVendorPropertyLocal(
       const updated: PropertyListing = {
         ...ws.properties[idx],
         ...payload,
+        shortletDetails: sanitizedShortlet,
         country: payload.country?.trim() || ws.properties[idx].country || 'Nigeria',
         amenities: syncedAmenities,
         features: normalizedFeatures,
@@ -1641,6 +1660,7 @@ export function saveVendorPropertyLocal(
     description: payload.description,
     priceNgn: payload.priceNgn,
     priceUnit: payload.priceUnit,
+    shortletDetails: sanitizedShortlet,
     address: payload.address,
     corridor: payload.corridor,
     lga: payload.lga,

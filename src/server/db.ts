@@ -124,6 +124,7 @@ export function initDatabase(): void {
       price_ngn INTEGER NOT NULL DEFAULT 0,
       price_usd INTEGER NOT NULL DEFAULT 0,
       price_unit TEXT DEFAULT '',
+      shortlet_details_json TEXT DEFAULT NULL,
       address TEXT DEFAULT '',
       corridor TEXT DEFAULT '',
       lga TEXT DEFAULT '',
@@ -286,6 +287,9 @@ function runMigrations(): void {
   }
   if (!propCols.has('features_json')) {
     db.exec("ALTER TABLE properties ADD COLUMN features_json TEXT NOT NULL DEFAULT '[]';");
+  }
+  if (!propCols.has('shortlet_details_json')) {
+    db.exec("ALTER TABLE properties ADD COLUMN shortlet_details_json TEXT DEFAULT NULL;");
   }
 
   const vendorTableMeta = db

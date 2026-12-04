@@ -15,6 +15,7 @@ export function ExplorePage() {
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [purposeCounts, setPurposeCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -24,6 +25,7 @@ export function ExplorePage() {
   const purpose = searchParams.get('purpose') || 'all';
   const titleDoc = searchParams.get('titleDoc') || 'all';
   const beds = searchParams.get('beds') || '0';
+  const guests = searchParams.get('guests') || '0';
   const minPrice = searchParams.get('minPrice') || '';
   const maxPrice = searchParams.get('maxPrice') || '';
   const verifiedOnly = searchParams.get('verifiedOnly') === 'true';
@@ -39,7 +41,24 @@ export function ExplorePage() {
     } else {
       next.set(key, value);
     }
+    if (key === 'purpose' && value !== 'shortlet' && value !== 'all') {
+      next.delete('guests');
+    }
     if (key !== 'page') next.delete('page');
+    setSearchParams(next);
+  };
+
+  const selectArrangementQuickTab = (targetPurpose: 'rent' | 'shortlet') => {
+    const next = new URLSearchParams(searchParams);
+    if (purpose === targetPurpose) {
+      next.delete('purpose');
+      next.delete('guests');
+    } else {
+      next.set('purpose', targetPurpose);
+      next.delete('category');
+      if (targetPurpose !== 'shortlet') next.delete('guests');
+    }
+    next.delete('page');
     setSearchParams(next);
   };
 
@@ -55,6 +74,7 @@ export function ExplorePage() {
       purpose,
       titleDoc,
       beds: Number(beds || 0),
+      guests: Number(guests || 0),
       minPrice: minPrice ? Number(minPrice) : undefined,
       maxPrice: maxPrice ? Number(maxPrice) : undefined,
       verifiedOnly,
@@ -66,6 +86,7 @@ export function ExplorePage() {
     setTotal(localRes.total);
     setTotalPages(localRes.totalPages);
     setCounts(localRes.categoryCounts);
+    setPurposeCounts(localRes.purposeCounts);
     setLoading(false);
 
     try {
@@ -75,17 +96,19 @@ export function ExplorePage() {
         total: number;
         totalPages: number;
         categoryCounts: Record<string, number>;
+        purposeCounts?: Record<string, number>;
       }>(`/api/public/properties?${qs}`);
       if (res.items && res.items.length > localRes.items.length) {
         setItems(res.items);
         setTotal(res.total);
         setTotalPages(res.totalPages);
         setCounts(res.categoryCounts || localRes.categoryCounts);
+        setPurposeCounts(res.purposeCounts || localRes.purposeCounts);
       }
     } catch {
       // Local catalogue already rendered seamlessly
     }
-  }, [apiFetch, searchParams, q, category, purpose, titleDoc, beds, minPrice, maxPrice, verifiedOnly, sort, page]);
+  }, [apiFetch, searchParams, q, category, purpose, titleDoc, beds, guests, minPrice, maxPrice, verifiedOnly, sort, page]);
 
   useEffect(() => {
     fetchCatalogue();
@@ -171,6 +194,33 @@ export function ExplorePage() {
       </div>
 
       <div>
+        <span className="block text-xs font-bold text-[#0B1B48] mb-2">Rental &amp; Transaction Arrangement</span>
+        <div className="space-y-2 text-xs">
+          {[
+            { key: 'all', label: 'All Arrangements', count: totalAll },
+            { key: 'buy', label: 'Buy Outright', count: purposeCounts.buy || 0 },
+            { key: 'rent', label: 'Long-Term Rent', count: purposeCounts.rent || 0 },
+            { key: 'shortlet', label: 'Shortlet Apartments', count: purposeCounts.shortlet || 0 },
+            { key: 'lease', label: 'Commercial Lease', count: purposeCounts.lease || 0 },
+          ].map((p) => (
+            <label key={p.key} className="flex items-center justify-between gap-2 cursor-pointer">
+              <span className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="filter-purpose"
+                  checked={purpose === p.key}
+                  onChange={() => updateParam('purpose', p.key)}
+                  className="accent-[#0B1B48]"
+                />
+                <span className="text-[#334155]">{p.label}</span>
+              </span>
+              <span className="text-[#5A6782] tabular-nums">{p.count}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div>
         <span className="block text-xs font-bold text-[#0B1B48] mb-2">Bedrooms</span>
         <div className="grid grid-cols-6 gap-1">
           {['0', '1', '2', '3', '4', '5'].map((b) => (
@@ -187,6 +237,26 @@ export function ExplorePage() {
           ))}
         </div>
       </div>
+
+      {(purpose === 'shortlet' || purpose === 'all') && (
+        <div>
+          <span className="block text-xs font-bold text-[#0B1B48] mb-2">Shortlet Guest Capacity</span>
+          <div className="grid grid-cols-6 gap-1">
+            {['0', '1', '2', '4', '6', '8'].map((g) => (
+              <button
+                key={g}
+                type="button"
+                onClick={() => updateParam('guests', g)}
+                className={`py-1.5 rounded-md text-xs font-bold border transition-colors ${
+                  guests === g ? 'bg-[#0B1B48] text-white border-[#0B1B48]' : 'bg-[#F4F6FA] text-[#334155] border-[#DCE3F0]'
+                }`}
+              >
+                {g === '0' ? 'Any' : `${g}+`}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div>
         <span className="block text-xs font-bold text-[#0B1B48] mb-2">Documentation & Title</span>
@@ -221,11 +291,12 @@ export function ExplorePage() {
               Browse verified residential, commercial, land banking, and buy-and-build assets across Africa from accredited agencies and vendors.
             </p>
           </div>
-          <div className="flex items-center gap-1 bg-[#F4F6FA] p-1 rounded-md border border-[#DCE3F0] self-start">
+          <div className="flex flex-wrap items-center gap-1 bg-[#F4F6FA] p-1 rounded-md border border-[#DCE3F0] self-start">
             {[
               { key: 'all', label: 'All Modes' },
               { key: 'buy', label: 'Buy Asset' },
-              { key: 'rent', label: 'Rent' },
+              { key: 'rent', label: 'Long-Term Rent' },
+              { key: 'shortlet', label: 'Shortlets' },
               { key: 'lease', label: 'Lease Hold' },
             ].map((m) => (
               <button
@@ -263,6 +334,29 @@ export function ExplorePage() {
               {tab.label}
             </button>
           ))}
+          <span className="hidden sm:inline-block h-5 w-px bg-[#DCE3F0] mx-1" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => selectArrangementQuickTab('rent')}
+            className={`px-3.5 py-1.5 rounded-md text-xs font-bold border transition-colors whitespace-nowrap ${
+              purpose === 'rent'
+                ? 'bg-[#1B3688] text-white border-[#1B3688]'
+                : 'bg-[#EEF2FA] text-[#1B3688] border-[#DCE3F0] hover:border-[#1B3688]'
+            }`}
+          >
+            Long-Term Rentals ({purposeCounts.rent || 0})
+          </button>
+          <button
+            type="button"
+            onClick={() => selectArrangementQuickTab('shortlet')}
+            className={`px-3.5 py-1.5 rounded-md text-xs font-bold border transition-colors whitespace-nowrap ${
+              purpose === 'shortlet'
+                ? 'bg-[#E8C547] text-[#0B1B48] border-[#0B1B48]'
+                : 'bg-[#FEF9C3] text-[#0B1B48] border-[#E8C547] hover:border-[#0B1B48]'
+            }`}
+          >
+            Shortlet Apartments ({purposeCounts.shortlet || 0})
+          </button>
         </div>
 
         <form onSubmit={handleSearchSubmit} className="mt-4 flex flex-col sm:flex-row gap-3">
@@ -272,7 +366,7 @@ export function ExplorePage() {
               type="text"
               value={draftQuery}
               onChange={(e) => setDraftQuery(e.target.value)}
-              placeholder="Search city, country, corridor, title, or Ref ID (e.g. Lekki, Nigeria, TRM-LOS-7842)..."
+              placeholder="Search city, country, corridor, shortlet, title, or Ref ID (e.g. Lekki, Nigeria, TRM-LOS-7842)..."
               className="w-full pl-10 pr-4 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm focus:outline-none focus:border-[#0B1B48]"
             />
           </div>
@@ -347,17 +441,33 @@ export function ExplorePage() {
             </div>
           ) : items.length === 0 ? (
             <div className="bg-white rounded-lg border border-[#DCE3F0] p-12 text-center">
-              <h3 className="font-display font-bold text-lg text-[#0B1B48]">No matching verified assets found</h3>
+              <h3 className="font-display font-bold text-lg text-[#0B1B48]">
+                {purpose === 'shortlet'
+                  ? 'No shortlet apartments match your current filters'
+                  : 'No matching verified assets found'}
+              </h3>
               <p className="text-sm text-[#5A6782] mt-1">
-                Try broadening your price ceiling, bedroom filter, or location query.
+                {purpose === 'shortlet'
+                  ? 'Broaden your location or guest capacity filters, explore all property types, or enlist a verified shortlet apartment.'
+                  : 'Try broadening your price ceiling, bedroom filter, or location query.'}
               </p>
-              <button
-                type="button"
-                onClick={resetFilters}
-                className="mt-4 px-5 py-2 rounded-md bg-[#0B1B48] text-white text-xs font-bold"
-              >
-                Reset All Filters
-              </button>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="px-5 py-2 rounded-md bg-[#0B1B48] text-white text-xs font-bold"
+                >
+                  Reset All Filters
+                </button>
+                {purpose === 'shortlet' && (
+                  <Link
+                    to="/vendor/add"
+                    className="px-5 py-2 rounded-md bg-[#E8C547] text-[#0B1B48] text-xs font-bold"
+                  >
+                    Enlist a Shortlet Apartment
+                  </Link>
+                )}
+              </div>
             </div>
           ) : (
             <div className={viewMode === 'grid' ? 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5' : 'space-y-4'}>

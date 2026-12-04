@@ -161,6 +161,9 @@ function mapPropertyRow(row: Record<string, unknown>) {
     description: String(row.description || ''),
     priceNgn: Number(row.price_ngn),
     priceUnit: String(row.price_unit || ''),
+    shortletDetails: row.shortlet_details_json
+      ? (JSON.parse(String(row.shortlet_details_json)) as Record<string, unknown>)
+      : null,
     address: String(row.address || ''),
     corridor: String(row.corridor || ''),
     lga: String(row.lga || ''),
@@ -675,6 +678,7 @@ export function createApiRouter() {
     const state = String(req.query.state || '').trim();
     const titleDoc = String(req.query.titleDoc || '').trim();
     const beds = Number(req.query.beds || 0);
+    const guests = Number(req.query.guests || 0);
     const minPrice = Number(req.query.minPrice || 0);
     const maxPrice = Number(req.query.maxPrice || 0);
     const verifiedOnly = req.query.verifiedOnly === 'true';
@@ -711,6 +715,10 @@ export function createApiRouter() {
     if (beds > 0) {
       where.push('p.bedrooms >= ?');
       params.push(beds);
+    }
+    if (guests > 0) {
+      where.push("COALESCE(CAST(json_extract(p.shortlet_details_json, '$.maxGuests') AS INTEGER), 0) >= ?");
+      params.push(guests);
     }
     if (minPrice > 0) {
       where.push('p.price_ngn >= ?');
@@ -762,12 +770,44 @@ export function createApiRouter() {
       )
       .all() as { category: string; count: number }[];
 
+    const purposeCounts = db
+      .prepare(
+        `SELECT purpose, COUNT(*) as count
+         FROM properties WHERE status = 'published'
+         GROUP BY purpose`
+      )
+      .all() as { purpose: string; count: number }[];
+
+    const categoryCountMap: Record<string, number> = {
+      residential: 0,
+      commercial: 0,
+      land_banking: 0,
+      buy_build: 0,
+    };
+    for (const c of categoryCounts) {
+      categoryCountMap[c.category] = c.count;
+    }
+
+    const purposeCountMap: Record<string, number> = {
+      buy: 0,
+      rent: 0,
+      shortlet: 0,
+      lease: 0,
+      land_banking: 0,
+      buy_build: 0,
+      jv: 0,
+    };
+    for (const p of purposeCounts) {
+      purposeCountMap[p.purpose] = p.count;
+    }
+
     res.json({
       items: rows.map(mapPropertyRow),
       total: countRow.total,
       page,
       totalPages: Math.max(1, Math.ceil(countRow.total / limit)),
-      categoryCounts: Object.fromEntries(categoryCounts.map((c) => [c.category, c.count])),
+      categoryCounts: categoryCountMap,
+      purposeCounts: purposeCountMap,
     });
   });
 
@@ -1199,14 +1239,28 @@ export function createApiRouter() {
     isCustom: z.boolean().optional(),
   });
 
+  const shortletDetailsSchema = z.object({
+    ratePeriod: z.enum(['night', 'week', 'month']).default('night'),
+    weeklyRateNgn: z.number().nonnegative().optional(),
+    monthlyRateNgn: z.number().nonnegative().optional(),
+    maxGuests: z.number().int().min(1).max(50).default(2),
+    minStayNights: z.number().int().min(1).max(365).default(1),
+    checkInTime: z.string().trim().max(40).default('2:00 PM'),
+    checkOutTime: z.string().trim().max(40).default('12:00 PM'),
+    availableFrom: z.string().trim().max(40).optional(),
+    availableTo: z.string().trim().max(40).optional(),
+    availabilityNote: z.string().trim().max(300).optional(),
+  });
+
   const propertyWriteSchema = z.object({
     title: z.string().trim().min(5).max(160),
-    purpose: z.enum(['buy', 'rent', 'lease', 'land_banking', 'buy_build', 'jv']).default('buy'),
+    purpose: z.enum(['buy', 'rent', 'shortlet', 'lease', 'land_banking', 'buy_build', 'jv']).default('buy'),
     category: z.enum(['residential', 'commercial', 'land_banking', 'buy_build']),
     subcategory: z.string().trim().max(80).default(''),
     description: z.string().trim().max(4000).default(''),
     priceNgn: z.number().nonnegative(),
     priceUnit: z.string().trim().max(40).default('Outright'),
+    shortletDetails: shortletDetailsSchema.nullable().optional(),
     address: z.string().trim().max(240).default(''),
     corridor: z.string().trim().max(120).default(''),
     lga: z.string().trim().max(80).default(''),
@@ -1294,15 +1348,20 @@ export function createApiRouter() {
     const syncedAmenities =
       normalizedFeatures.length > 0 ? normalizedFeatures.map((f) => f.name) : data.amenities;
 
+    const shortletDetailsJson =
+      data.purpose === 'shortlet' && data.shortletDetails
+        ? JSON.stringify(data.shortletDetails)
+        : null;
+
     db.prepare(
       `INSERT INTO properties (
         id, ref_code, vendor_id, title, slug, purpose, category, subcategory, description,
-        price_ngn, price_usd, price_unit, address, corridor, lga, city, state, country,
+        price_ngn, price_usd, price_unit, shortlet_details_json, address, corridor, lga, city, state, country,
         latitude, longitude, beacon_ref, bedrooms, bathrooms, area_sqm, garage_bays, year_built,
         smart_iot, title_doc_type, survey_plan_no, bureau_file_no, scuml_cleared, escrow_locked,
         walk_score, amenities_json, features_json, images_json, video_url, health_score, status,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 84, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 84, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       refCode,
@@ -1315,6 +1374,7 @@ export function createApiRouter() {
       data.description,
       Math.round(data.priceNgn),
       data.priceUnit,
+      shortletDetailsJson,
       data.address,
       data.corridor || data.city,
       data.lga,
@@ -1390,6 +1450,14 @@ export function createApiRouter() {
           : null;
     const syncedAmenities = normalizedFeatures ? normalizedFeatures.map((f) => f.name) : d.amenities ?? null;
 
+    const nextPurpose = d.purpose ?? String(existing.purpose);
+    const shortletDetailsJson =
+      nextPurpose !== 'shortlet'
+        ? null
+        : d.shortletDetails !== undefined
+          ? (d.shortletDetails ? JSON.stringify(d.shortletDetails) : null)
+          : (existing.shortlet_details_json ? String(existing.shortlet_details_json) : null);
+
     db.prepare(
       `UPDATE properties SET
         title = COALESCE(?, title),
@@ -1399,6 +1467,7 @@ export function createApiRouter() {
         description = COALESCE(?, description),
         price_ngn = ?,
         price_unit = COALESCE(?, price_unit),
+        shortlet_details_json = ?,
         address = COALESCE(?, address),
         corridor = COALESCE(?, corridor),
         lga = COALESCE(?, lga),
@@ -1432,6 +1501,7 @@ export function createApiRouter() {
       d.description ?? null,
       priceNgn,
       d.priceUnit ?? null,
+      shortletDetailsJson,
       d.address ?? null,
       d.corridor ?? null,
       d.lga ?? null,

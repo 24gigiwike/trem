@@ -1,5 +1,5 @@
 import { motion } from 'motion/react';
-import { Bookmark, BedDouble, Bath, Maximize2, MapPin, ShieldCheck, MessageCircle, ArrowUpRight } from 'lucide-react';
+import { Bookmark, BedDouble, Bath, Maximize2, MapPin, ShieldCheck, MessageCircle, ArrowUpRight, Users, Moon } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { PropertyListing } from '../shared/types';
 import { useApp } from '../context/AppContext';
@@ -51,9 +51,19 @@ export function PropertyCard({ property, compact = false }: { property: Property
 
         <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-[#0B1B48] text-white whitespace-nowrap">
-              {property.purpose === 'rent'
-                ? 'For Rent'
+            <span
+              className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider whitespace-nowrap ${
+                property.purpose === 'shortlet'
+                  ? 'bg-[#FEF9C3] text-[#0B1B48] border border-[#E8C547]'
+                  : 'bg-[#0B1B48] text-white'
+              }`}
+            >
+              {property.purpose === 'shortlet'
+                ? 'Shortlet'
+                : property.purpose === 'rent'
+                ? 'Long-Term Rent'
+                : property.purpose === 'lease'
+                ? 'For Lease'
                 : property.category === 'land_banking'
                 ? 'Land Banking'
                 : property.category === 'buy_build'
@@ -94,7 +104,14 @@ export function PropertyCard({ property, compact = false }: { property: Property
       <div className="p-4 flex-1 flex flex-col justify-between gap-3">
         <div>
           <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#5A6782] uppercase tracking-wider mb-1.5">
-            <span className="truncate">{categoryLabel} · {property.subcategory || property.titleDocType}</span>
+            <span className="truncate">
+              {categoryLabel} ·{' '}
+              {property.purpose === 'shortlet'
+                ? 'Shortlet Stay'
+                : property.purpose === 'rent'
+                ? 'Long-Term Rent'
+                : property.subcategory || property.titleDocType}
+            </span>
             <span className="font-mono text-[#0B1B48] shrink-0">{property.refCode}</span>
           </div>
 
@@ -108,7 +125,29 @@ export function PropertyCard({ property, compact = false }: { property: Property
 
           {!compact && (
             <div className="grid grid-cols-3 gap-2 mt-3.5 py-2.5 border-y border-[#DCE3F0] text-xs">
-              {property.bedrooms > 0 ? (
+              {property.purpose === 'shortlet' ? (
+                <>
+                  <div className="flex items-center gap-1.5 text-[#0B1B48] font-medium">
+                    <BedDouble className="w-3.5 h-3.5 text-[#1B3688] shrink-0" />
+                    <span className="tabular-nums">
+                      {property.bedrooms || 1} {(property.bedrooms || 1) === 1 ? 'Bed' : 'Beds'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[#0B1B48] font-medium">
+                    <Users className="w-3.5 h-3.5 text-[#1B3688] shrink-0" />
+                    <span className="tabular-nums truncate">
+                      {property.shortletDetails?.maxGuests || 2} Guests
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[#0B1B48] font-medium">
+                    <Moon className="w-3.5 h-3.5 text-[#1B3688] shrink-0" />
+                    <span className="tabular-nums truncate">
+                      Min {property.shortletDetails?.minStayNights || 1}{' '}
+                      {(property.shortletDetails?.minStayNights || 1) === 1 ? 'Night' : 'Nights'}
+                    </span>
+                  </div>
+                </>
+              ) : property.bedrooms > 0 ? (
                 <>
                   <div className="flex items-center gap-1.5 text-[#0B1B48] font-medium">
                     <BedDouble className="w-3.5 h-3.5 text-[#1B3688] shrink-0" />

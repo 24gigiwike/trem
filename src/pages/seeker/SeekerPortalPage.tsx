@@ -114,6 +114,8 @@ export function SeekerPortalPage() {
               <div className="text-xs font-bold text-[#5A6782]">Discovery Shortcuts</div>
               <div className="flex flex-wrap gap-1.5 mt-2">
                 <Link to="/explore?category=residential" className="px-2.5 py-1 rounded bg-[#EEF2FA] text-[#1B3688] text-xs font-bold">Residential</Link>
+                <Link to="/explore?purpose=shortlet" className="px-2.5 py-1 rounded bg-[#FEF9C3] text-[#0B1B48] border border-[#E8C547] text-xs font-bold">Shortlets</Link>
+                <Link to="/explore?purpose=rent" className="px-2.5 py-1 rounded bg-[#EEF2FA] text-[#1B3688] text-xs font-bold">Long-Term Rent</Link>
                 <Link to="/explore?category=land_banking" className="px-2.5 py-1 rounded bg-[#EEF2FA] text-[#1B3688] text-xs font-bold">Land Banking</Link>
                 <Link to="/explore?category=buy_build" className="px-2.5 py-1 rounded bg-[#EEF2FA] text-[#1B3688] text-xs font-bold">Buy & Build</Link>
               </div>

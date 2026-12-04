@@ -2,10 +2,17 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CheckCircle2, ImagePlus, Pencil, Plus, Save, ShieldCheck, Trash2, UploadCloud } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import type { FeatureCategory, PropertyCategory, PropertyFeatureItem, PropertyPurpose } from '../../shared/types';
+import type {
+  FeatureCategory,
+  PropertyCategory,
+  PropertyFeatureItem,
+  PropertyPurpose,
+  ShortletDetails,
+} from '../../shared/types';
 import {
   CORE_INFRASTRUCTURE_PRESETS,
   PROPERTY_AMENITY_PRESETS,
+  SHORTLET_AMENITY_PRESETS,
   normalizeFeaturesList,
   splitPropertyFeatures,
 } from '../../shared/features';
@@ -89,6 +96,17 @@ export function AddPropertyWizardPage() {
   const [priceNgn, setPriceNgn] = useState(210000000);
   const [priceUnit, setPriceUnit] = useState('Outright');
 
+  // Conditional shortlet stay fields (used only when purpose === 'shortlet')
+  const [maxGuests, setMaxGuests] = useState(4);
+  const [minStayNights, setMinStayNights] = useState(1);
+  const [checkInTime, setCheckInTime] = useState('2:00 PM');
+  const [checkOutTime, setCheckOutTime] = useState('12:00 PM');
+  const [availableFrom, setAvailableFrom] = useState('');
+  const [availableTo, setAvailableTo] = useState('');
+  const [availabilityNote, setAvailabilityNote] = useState('');
+  const [weeklyRateNgn, setWeeklyRateNgn] = useState('');
+  const [monthlyRateNgn, setMonthlyRateNgn] = useState('');
+
   const [titleDocType, setTitleDocType] = useState('Certificate of Occupancy (C of O)');
   const [surveyPlanNo, setSurveyPlanNo] = useState('');
   const [bureauFileNo, setBureauFileNo] = useState('');
@@ -132,6 +150,17 @@ export function AddPropertyWizardPage() {
     setSmartIot(p.smartIot);
     setPriceNgn(p.priceNgn);
     setPriceUnit(p.priceUnit);
+    if (p.shortletDetails) {
+      setMaxGuests(p.shortletDetails.maxGuests || 4);
+      setMinStayNights(p.shortletDetails.minStayNights || 1);
+      setCheckInTime(p.shortletDetails.checkInTime || '2:00 PM');
+      setCheckOutTime(p.shortletDetails.checkOutTime || '12:00 PM');
+      setAvailableFrom(p.shortletDetails.availableFrom || '');
+      setAvailableTo(p.shortletDetails.availableTo || '');
+      setAvailabilityNote(p.shortletDetails.availabilityNote || '');
+      setWeeklyRateNgn(p.shortletDetails.weeklyRateNgn ? String(p.shortletDetails.weeklyRateNgn) : '');
+      setMonthlyRateNgn(p.shortletDetails.monthlyRateNgn ? String(p.shortletDetails.monthlyRateNgn) : '');
+    }
     setTitleDocType(p.titleDocType);
     setSurveyPlanNo(p.surveyPlanNo);
     setBureauFileNo(p.bureauFileNo);
@@ -267,6 +296,27 @@ export function AddPropertyWizardPage() {
     setError('');
     setSuccessMsg('');
 
+    const shortletPayload: ShortletDetails | null =
+      purpose === 'shortlet'
+        ? {
+            ratePeriod:
+              priceUnit === 'Per Week'
+                ? 'week'
+                : priceUnit === 'Per Month'
+                ? 'month'
+                : 'night',
+            weeklyRateNgn: weeklyRateNgn ? Number(weeklyRateNgn) : undefined,
+            monthlyRateNgn: monthlyRateNgn ? Number(monthlyRateNgn) : undefined,
+            maxGuests: Math.max(1, Number(maxGuests) || 2),
+            minStayNights: Math.max(1, Number(minStayNights) || 1),
+            checkInTime: checkInTime.trim() || '2:00 PM',
+            checkOutTime: checkOutTime.trim() || '12:00 PM',
+            availableFrom: availableFrom.trim() || undefined,
+            availableTo: availableTo.trim() || undefined,
+            availabilityNote: availabilityNote.trim() || undefined,
+          }
+        : null;
+
     saveVendorPropertyLocal(vendorProfile, user, {
       id: editId || undefined,
       title: title.trim(),
@@ -276,6 +326,7 @@ export function AddPropertyWizardPage() {
       description,
       priceNgn: Number(priceNgn),
       priceUnit,
+      shortletDetails: shortletPayload,
       address,
       corridor: corridor || city,
       lga,
@@ -373,14 +424,32 @@ export function AddPropertyWizardPage() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-bold mb-1">Transaction Purpose</label>
+                    <label className="block text-xs font-bold mb-1">Transaction / Rental Arrangement</label>
                     <select
                       value={purpose}
-                      onChange={(e) => setPurpose(e.target.value as PropertyPurpose)}
+                      onChange={(e) => {
+                        const nextPurpose = e.target.value as PropertyPurpose;
+                        setPurpose(nextPurpose);
+                        if (nextPurpose === 'shortlet') {
+                          if (!['Per Night', 'Per Week', 'Per Month'].includes(priceUnit)) {
+                            setPriceUnit('Per Night');
+                          }
+                          if (category === 'land_banking' || category === 'buy_build') {
+                            setCategory('residential');
+                          }
+                        } else if (nextPurpose === 'rent' || nextPurpose === 'lease') {
+                          if (['Per Night', 'Per Week', 'Per Month', 'Outright'].includes(priceUnit)) {
+                            setPriceUnit('Per Year');
+                          }
+                        } else if (['Per Night', 'Per Week', 'Per Month'].includes(priceUnit)) {
+                          setPriceUnit('Outright');
+                        }
+                      }}
                       className="w-full px-3.5 py-2.5 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                     >
                       <option value="buy">Buy Outright</option>
-                      <option value="rent">Rent</option>
+                      <option value="rent">Long-Term Rent</option>
+                      <option value="shortlet">Shortlet Apartment</option>
                       <option value="lease">Commercial Lease</option>
                       <option value="land_banking">Land Banking</option>
                       <option value="buy_build">Buy & Build</option>
@@ -394,7 +463,7 @@ export function AddPropertyWizardPage() {
                       onChange={(e) => setCategory(e.target.value as PropertyCategory)}
                       className="w-full px-3.5 py-2.5 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                     >
-                      <option value="residential">Residential Luxury / Homes</option>
+                      <option value="residential">Residential Buildings &amp; Apartments</option>
                       <option value="commercial">Commercial Plaza / Office</option>
                       <option value="land_banking">Land Banking Acreage</option>
                       <option value="buy_build">Buy & Build Serviced Plot</option>
@@ -519,15 +588,108 @@ export function AddPropertyWizardPage() {
                     </label>
                   </div>
                 </div>
+
+                {purpose === 'shortlet' && (
+                  <div className="pt-4 border-t border-[#DCE3F0] space-y-4">
+                    <div>
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">
+                        Shortlet Stay Configuration
+                      </span>
+                      <h3 className="font-display font-bold text-base text-[#0B1B48]">
+                        Guest Capacity, Stay Duration &amp; Check-In Hours
+                      </h3>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold mb-1">Max Guests</label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={maxGuests}
+                          onChange={(e) => setMaxGuests(Math.max(1, Number(e.target.value)))}
+                          className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold mb-1">Min Stay (Nights)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={minStayNights}
+                          onChange={(e) => setMinStayNights(Math.max(1, Number(e.target.value)))}
+                          className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold mb-1">Check-In Time</label>
+                        <input
+                          type="text"
+                          value={checkInTime}
+                          onChange={(e) => setCheckInTime(e.target.value)}
+                          placeholder="2:00 PM"
+                          className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold mb-1">Check-Out Time</label>
+                        <input
+                          type="text"
+                          value={checkOutTime}
+                          onChange={(e) => setCheckOutTime(e.target.value)}
+                          placeholder="12:00 PM"
+                          className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold mb-1">Available From (Optional)</label>
+                        <input
+                          type="date"
+                          value={availableFrom}
+                          onChange={(e) => setAvailableFrom(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold mb-1">Available To (Optional)</label>
+                        <input
+                          type="date"
+                          value={availableTo}
+                          onChange={(e) => setAvailableTo(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold mb-1">Availability / House Note</label>
+                        <input
+                          type="text"
+                          value={availabilityNote}
+                          onChange={(e) => setAvailabilityNote(e.target.value)}
+                          placeholder="e.g. Confirm calendar directly with host"
+                          className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
             {step === 4 && (
               <div className="space-y-4">
-                <h2 className="font-display font-bold text-lg text-[#0B1B48]">Step 4: Property Valuation (Primary NGN)</h2>
+                <h2 className="font-display font-bold text-lg text-[#0B1B48]">
+                  {purpose === 'shortlet'
+                    ? 'Step 4: Shortlet Stay Rates (Primary NGN)'
+                    : 'Step 4: Property Valuation (Primary NGN)'}
+                </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-bold mb-1">Asking Price (₦ NGN)</label>
+                    <label className="block text-xs font-bold mb-1">
+                      {purpose === 'shortlet' ? 'Primary Stay Rate (₦ NGN)' : 'Asking Price (₦ NGN)'}
+                    </label>
                     <input
                       type="number"
                       min={0}
@@ -539,19 +701,58 @@ export function AddPropertyWizardPage() {
                   <div>
                     <label className="block text-xs font-bold mb-1">Pricing Unit</label>
                     <select value={priceUnit} onChange={(e) => setPriceUnit(e.target.value)} className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm">
-                      <option value="Outright">Outright Sale</option>
-                      <option value="Per Year">Per Year (Lease / Rent)</option>
-                      <option value="Per Acre">Per Acre</option>
-                      <option value="Per Plot">Per Plot</option>
+                      {purpose === 'shortlet' ? (
+                        <>
+                          <option value="Per Night">Per Night</option>
+                          <option value="Per Week">Per Week</option>
+                          <option value="Per Month">Per Month</option>
+                        </>
+                      ) : (
+                        <>
+                          <option value="Outright">Outright Sale</option>
+                          <option value="Per Year">Per Year (Lease / Rent)</option>
+                          <option value="Per Acre">Per Acre</option>
+                          <option value="Per Plot">Per Plot</option>
+                        </>
+                      )}
                     </select>
                   </div>
                 </div>
+
+                {purpose === 'shortlet' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Optional Weekly Rate (₦ NGN)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={weeklyRateNgn}
+                        onChange={(e) => setWeeklyRateNgn(e.target.value)}
+                        placeholder="Leave blank if nightly only"
+                        className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Optional Monthly Rate (₦ NGN)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={monthlyRateNgn}
+                        onChange={(e) => setMonthlyRateNgn(e.target.value)}
+                        placeholder="Leave blank if not offered"
+                        className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm tabular-nums"
+                      />
+                    </div>
+                  </div>
+                )}
+
                 <div className="p-4 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] space-y-1.5">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-[#5A6782]">
                     Public Listing Display Preview
                   </div>
                   <PriceDisplay
                     amountNgn={Number(priceNgn) || 0}
+                    suffix={priceUnit && priceUnit !== 'Outright' ? ` / ${priceUnit}` : ''}
                     className="font-display font-extrabold text-xl text-[#0B1B48]"
                     usdClassName="text-xs font-semibold text-[#1B3688] mt-0.5 tabular-nums"
                   />
@@ -579,6 +780,12 @@ export function AddPropertyWizardPage() {
                       <option>Governor&apos;s Consent</option>
                       <option>Government Gazette & Reg. Survey</option>
                       <option>Registered Survey & Deed</option>
+                      {purpose === 'shortlet' && (
+                        <>
+                          <option>Property Ownership / Landlord Mandate</option>
+                          <option>Sublease / Shortlet Authorization</option>
+                        </>
+                      )}
                     </select>
                   </div>
                   <div>
@@ -634,6 +841,29 @@ export function AddPropertyWizardPage() {
                     ))}
                   </div>
                 </div>
+
+                {purpose === 'shortlet' && (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#1B3688]">
+                        Shortlet &amp; Guest Amenities
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {SHORTLET_AMENITY_PRESETS.map((item) => (
+                        <label key={item} className="flex items-center gap-2 p-2.5 rounded-md bg-[#FEF9C3]/40 border border-[#E8C547]/60 text-xs cursor-pointer hover:border-[#0B1B48]">
+                          <input
+                            type="checkbox"
+                            checked={hasPreset(item, 'amenity')}
+                            onChange={() => togglePresetFeature(item, 'amenity')}
+                            className="accent-[#0B1B48]"
+                          />
+                          <span>{item}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Custom Infrastructure or Amenity Builder */}
                 <div className="p-4 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] space-y-3">
@@ -707,7 +937,7 @@ export function AddPropertyWizardPage() {
                     )}
                   </div>
 
-                  {features.filter((f) => f.isCustom || (!CORE_INFRASTRUCTURE_PRESETS.includes(f.name) && !PROPERTY_AMENITY_PRESETS.includes(f.name))).length > 0 && (
+                  {features.filter((f) => f.isCustom || (!CORE_INFRASTRUCTURE_PRESETS.includes(f.name) && !PROPERTY_AMENITY_PRESETS.includes(f.name) && !SHORTLET_AMENITY_PRESETS.includes(f.name))).length > 0 && (
                     <div className="pt-3 border-t border-[#DCE3F0] space-y-2">
                       <div className="text-[11px] font-bold uppercase tracking-wider text-[#5A6782]">
                         Added Custom Items
@@ -718,7 +948,8 @@ export function AddPropertyWizardPage() {
                             (f) =>
                               f.isCustom ||
                               (!CORE_INFRASTRUCTURE_PRESETS.includes(f.name) &&
-                                !PROPERTY_AMENITY_PRESETS.includes(f.name))
+                                !PROPERTY_AMENITY_PRESETS.includes(f.name) &&
+                                !SHORTLET_AMENITY_PRESETS.includes(f.name))
                           )
                           .map((item) => (
                             <div
@@ -864,14 +1095,22 @@ export function AddPropertyWizardPage() {
               <div className="space-y-4">
                 <h2 className="font-display font-bold text-lg text-[#0B1B48]">Step 8: Marketplace Preview & Readiness Audit</h2>
                 <div className="p-5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] space-y-3">
-                  <div className="text-xs font-bold text-[#1B3688] uppercase">{category.replace('_', ' ')} · {titleDocType}</div>
+                  <div className="text-xs font-bold text-[#1B3688] uppercase">
+                    {category.replace('_', ' ')} · {purpose === 'shortlet' ? 'Shortlet Apartment' : purpose === 'rent' ? 'Long-Term Rent' : titleDocType}
+                  </div>
                   <div className="font-display font-extrabold text-xl text-[#0B1B48]">{title || 'Untitled Property Asset'}</div>
                   <div className="text-xs text-[#5A6782]">{address || 'Address pending'} · {city}, {state}, {country}</div>
                   <PriceDisplay
                     amountNgn={priceNgn}
+                    suffix={priceUnit && priceUnit !== 'Outright' ? ` / ${priceUnit}` : ''}
                     className="font-display font-extrabold text-2xl text-[#0B1B48]"
                     usdClassName="text-xs font-medium text-[#5A6782] mt-0.5 tabular-nums"
                   />
+                  {purpose === 'shortlet' && (
+                    <div className="text-xs font-semibold text-[#0B1B48] bg-[#FEF9C3] border border-[#E8C547] rounded px-3 py-2">
+                      Shortlet Terms: Up to {maxGuests} Guests · Min {minStayNights} {minStayNights === 1 ? 'Night' : 'Nights'} · Check-In {checkInTime} / Check-Out {checkOutTime}
+                    </div>
+                  )}
                   {(groupedFeatures.infrastructure.length > 0 || groupedFeatures.amenities.length > 0) && (
                     <div className="pt-3 border-t border-[#DCE3F0] grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       <div>
@@ -1000,16 +1239,22 @@ export function AddPropertyWizardPage() {
               </div>
               <div className="p-4 space-y-2">
                 <div className="text-[11px] font-bold uppercase text-[#1B3688]">
-                  {category.replace('_', ' ')} · {city}, {state}{country && country !== 'Nigeria' ? `, ${country}` : ''}
+                  {category.replace('_', ' ')}{purpose === 'shortlet' ? ' · Shortlet' : purpose === 'rent' ? ' · Long-Term Rent' : ''} · {city}, {state}{country && country !== 'Nigeria' ? `, ${country}` : ''}
                 </div>
                 <div className="font-display font-bold text-sm text-[#0B1B48] line-clamp-2">
                   {title || 'Your Property Title Appears Here'}
                 </div>
                 <PriceDisplay
                   amountNgn={priceNgn}
+                  suffix={priceUnit && priceUnit !== 'Outright' ? ` / ${priceUnit}` : ''}
                   className="font-display font-extrabold text-lg text-[#0B1B48]"
                   usdClassName="text-[11px] font-medium text-[#5A6782] tabular-nums"
                 />
+                {purpose === 'shortlet' && (
+                  <div className="text-[11px] font-semibold text-[#0B1B48] tabular-nums">
+                    Up to {maxGuests} Guests · Min {minStayNights} {minStayNights === 1 ? 'Night' : 'Nights'}
+                  </div>
+                )}
                 <div className="pt-2 border-t border-[#DCE3F0] flex items-center justify-between text-[11px] text-[#5A6782]">
                   <span>{groupedFeatures.infrastructure.length} Infrastructure</span>
                   <span>{groupedFeatures.amenities.length} Amenities</span>

@@ -26,6 +26,17 @@ export const PROPERTY_AMENITY_PRESETS: string[] = [
   'Electric Vehicle Charging Bay',
 ];
 
+export const SHORTLET_AMENITY_PRESETS: string[] = [
+  'High-Speed Wi-Fi',
+  'Air Conditioning',
+  'Smart TV & Streaming',
+  'Equipped Kitchen & Cookware',
+  'Daily Housekeeping',
+  'Self Check-In / Smart Lock',
+  'Washer & Dryer',
+  '24/7 Backup Power & Inverter',
+];
+
 const INFRASTRUCTURE_KEYWORDS = [
   'power',
   'solar',
