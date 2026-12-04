@@ -10,10 +10,12 @@ import {
 import {
   BILLING_DURATIONS,
   calculateSubscriptionQuote,
+  formatFixedUsd,
+  formatMoney,
+  formatSubscriptionPrice,
   SUBSCRIPTION_PLANS,
 } from '../../shared/commercial';
 import { PortalShell } from '../../components/PortalShell';
-import { PriceDisplay } from '../../components/PriceDisplay';
 
 export function VendorOnboardingPage() {
   const { user, vendorProfile, signInOpen, ensureOpenRole, refreshSession } = useApp();
@@ -293,13 +295,23 @@ export function VendorOnboardingPage() {
                   >
                     <div className="text-xs font-bold uppercase tracking-wider opacity-80">{p.audience}</div>
                     <h3 className="font-display font-extrabold text-xl mt-1">{p.name}</h3>
-                    <div className="mt-3">
-                      <PriceDisplay
-                        amountNgn={p.monthlyPriceNgn}
-                        suffix=" / mo"
-                        className="font-display font-extrabold text-3xl"
-                        usdClassName={`text-xs font-medium mt-0.5 tabular-nums ${selected ? 'text-slate-300' : 'text-[#5A6782]'}`}
-                      />
+                    <div
+                      className={`mt-4 rounded-md p-3 space-y-1.5 border ${
+                        selected ? 'bg-[#071336] border-white/15' : 'bg-[#F4F6FA] border-[#DCE3F0]'
+                      }`}
+                    >
+                      <div className="flex items-baseline justify-between gap-2 text-xs">
+                        <span className={selected ? 'text-slate-300 font-semibold' : 'text-[#5A6782] font-semibold'}>Monthly</span>
+                        <span className={`font-display font-extrabold text-base tabular-nums ${selected ? 'text-[#E8C547]' : 'text-[#0B1B48]'}`}>
+                          {formatSubscriptionPrice(code, 'monthly')}
+                        </span>
+                      </div>
+                      <div className={`flex items-baseline justify-between gap-2 text-xs pt-1.5 border-t ${selected ? 'border-white/10' : 'border-[#DCE3F0]'}`}>
+                        <span className={selected ? 'text-slate-300 font-semibold' : 'text-[#5A6782] font-semibold'}>Yearly</span>
+                        <span className={`font-display font-bold text-sm tabular-nums ${selected ? 'text-white' : 'text-[#1B3688]'}`}>
+                          {formatSubscriptionPrice(code, 'yearly')}
+                        </span>
+                      </div>
                     </div>
                     <ul className="mt-4 space-y-2 text-xs">
                       {p.features.map((f) => (
@@ -350,17 +362,15 @@ export function VendorOnboardingPage() {
                       >
                         <div className="flex items-center justify-between text-xs font-bold">
                           <span>{dur.label}</span>
-                          {dur.badge && <span className="px-2 py-0.5 rounded bg-[#E8C547] text-[#0B1B48] text-[10px]">{dur.badge}</span>}
+                          <span className={`text-[10px] uppercase tracking-wider ${active ? 'text-[#E8C547]' : 'text-[#5A6782]'}`}>
+                            {dur.shortLabel}
+                          </span>
                         </div>
-                        <div className="mt-2">
-                          <PriceDisplay
-                            amountNgn={q.netNgn}
-                            className="font-display font-extrabold text-xl"
-                            usdClassName={`text-[11px] font-medium tabular-nums ${active ? 'text-slate-300' : 'text-[#5A6782]'}`}
-                          />
+                        <div className={`mt-2 font-display font-extrabold text-lg tabular-nums ${active ? 'text-[#E8C547]' : 'text-[#0B1B48]'}`}>
+                          {formatSubscriptionPrice(planCode, dur.cycle)}
                         </div>
                         <div className={`text-[11px] mt-0.5 ${active ? 'text-slate-300' : 'text-[#5A6782]'}`}>
-                          Before 7.5% Federal VAT
+                          Plus 7.5% Federal VAT at checkout
                         </div>
                       </button>
                     );
@@ -406,33 +416,32 @@ export function VendorOnboardingPage() {
               <div className="p-4 rounded-md bg-[#0B1B48] text-white space-y-1">
                 <div className="text-[10px] font-bold uppercase text-[#E8C547]">Subscribed Tier</div>
                 <div className="font-display font-bold text-base">{quote.plan.name}</div>
-                <div className="text-xs text-slate-300">{quote.duration.label}</div>
+                <div className="text-xs text-slate-300">
+                  {quote.duration.label} · {formatSubscriptionPrice(planCode, quote.duration.cycle)}
+                </div>
               </div>
 
               <div className="space-y-2 text-xs border-b border-[#DCE3F0] pb-3">
-                <div className="flex justify-between">
-                  <span className="text-[#5A6782]">Base Subscription Fee</span>
-                  <span className="font-bold tabular-nums">₦{quote.grossNgn.toLocaleString()}</span>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#5A6782]">Subscription Fee ({quote.duration.label})</span>
+                  <span className="font-bold tabular-nums">
+                    {formatMoney(quote.netNgn)} / {formatFixedUsd(quote.netUsd)}
+                  </span>
                 </div>
-                {quote.discountNgn > 0 && (
-                  <div className="flex justify-between text-[#16A34A]">
-                    <span>Term Discount</span>
-                    <span className="font-bold tabular-nums">-₦{quote.discountNgn.toLocaleString()}</span>
-                  </div>
-                )}
                 <div className="flex justify-between">
                   <span className="text-[#5A6782]">Federal VAT (7.5%)</span>
-                  <span className="font-bold tabular-nums">₦{quote.vatNgn.toLocaleString()}</span>
+                  <span className="font-bold tabular-nums">{formatMoney(quote.vatNgn)}</span>
                 </div>
               </div>
 
               <div>
                 <div className="text-[10px] font-bold uppercase text-[#5A6782]">Total Payable (Settled in NGN)</div>
-                <PriceDisplay
-                  amountNgn={quote.totalNgn}
-                  className="font-display font-extrabold text-3xl text-[#0B1B48]"
-                  usdClassName="text-xs font-medium text-[#5A6782] mt-0.5 tabular-nums"
-                />
+                <div className="font-display font-extrabold text-3xl text-[#0B1B48] tabular-nums mt-0.5">
+                  {formatMoney(quote.totalNgn)}
+                </div>
+                <div className="text-xs font-medium text-[#5A6782] mt-0.5 tabular-nums">
+                  Package rate: {formatSubscriptionPrice(planCode, quote.duration.cycle)}
+                </div>
               </div>
 
               {error && <p className="text-xs font-bold text-red-600">{error}</p>}

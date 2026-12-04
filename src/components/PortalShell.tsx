@@ -14,6 +14,7 @@ import {
   LogOut,
   Search,
   ExternalLink,
+  Home,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getNotificationsLocal, markAllNotificationsReadLocal } from '../lib/localStore';
@@ -144,6 +145,16 @@ export function PortalShell({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <Link
+              to="/"
+              aria-label="Home"
+              title="Home"
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-md border border-[#DCE3F0] hover:bg-[#F4F6FA] text-xs font-semibold text-[#0B1B48] transition-colors whitespace-nowrap"
+            >
+              <Home className="w-4 h-4 text-[#1B3688]" />
+              <span className="hidden xl:inline">Home</span>
+            </Link>
+
             <Link
               to="/vendor/billing"
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-xs font-semibold text-[#0B1B48] whitespace-nowrap"

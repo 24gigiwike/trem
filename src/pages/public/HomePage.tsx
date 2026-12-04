@@ -11,16 +11,16 @@ import {
   MessageSquare,
   Search,
   ShieldCheck,
-  Star,
   Video,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { PropertyListing } from '../../shared/types';
-import { SUBSCRIPTION_PLANS } from '../../shared/commercial';
+import { formatSubscriptionPrice, SUBSCRIPTION_PLANS } from '../../shared/commercial';
 import { queryLocalProperties } from '../../lib/localStore';
 import { PropertyCard } from '../../components/PropertyCard';
 import { SafeImage } from '../../components/SafeImage';
 import { PriceDisplay } from '../../components/PriceDisplay';
+import { TestimonialsSection } from '../../components/TestimonialsSection';
 
 export function HomePage() {
   const { apiFetch } = useApp();
@@ -406,13 +406,19 @@ export function HomePage() {
                   <span className="px-2.5 py-0.5 rounded bg-[#EEF2FA] text-[#1B3688] text-xs font-bold">Up to 5 Listings</span>
                 </div>
                 <p className="text-xs text-[#5A6782] mt-1">{SUBSCRIPTION_PLANS.standard.tagline}</p>
-                <div className="mt-4">
-                  <PriceDisplay
-                    amountNgn={SUBSCRIPTION_PLANS.standard.monthlyPriceNgn}
-                    suffix=" / month"
-                    className="font-display font-extrabold text-3xl text-[#0B1B48]"
-                    usdClassName="text-xs font-semibold text-[#5A6782] mt-0.5"
-                  />
+                <div className="mt-4 space-y-1.5 bg-[#F4F6FA] border border-[#DCE3F0] rounded-md p-3.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6782]">Monthly</span>
+                    <span className="font-display font-extrabold text-lg text-[#0B1B48] tabular-nums">
+                      {formatSubscriptionPrice('standard', 'monthly')}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2 border-t border-[#DCE3F0] pt-1.5">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6782]">Yearly</span>
+                    <span className="font-display font-bold text-sm text-[#1B3688] tabular-nums">
+                      {formatSubscriptionPrice('standard', 'yearly')}
+                    </span>
+                  </div>
                 </div>
                 <ul className="mt-4 space-y-2 text-xs text-[#334155] border-t border-[#DCE3F0] pt-4">
                   {SUBSCRIPTION_PLANS.standard.features.map((f) => (
@@ -438,13 +444,19 @@ export function HomePage() {
                   <span className="px-2.5 py-0.5 rounded bg-[#E8C547] text-[#0B1B48] text-xs font-bold">Unlimited Listings</span>
                 </div>
                 <p className="text-xs text-slate-300 mt-1">{SUBSCRIPTION_PLANS.premium.tagline}</p>
-                <div className="mt-4">
-                  <PriceDisplay
-                    amountNgn={SUBSCRIPTION_PLANS.premium.monthlyPriceNgn}
-                    suffix=" / month"
-                    className="font-display font-extrabold text-3xl text-[#E8C547]"
-                    usdClassName="text-xs font-semibold text-slate-300 mt-0.5"
-                  />
+                <div className="mt-4 space-y-1.5 bg-[#0B1B48] border border-white/15 rounded-md p-3.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">Monthly</span>
+                    <span className="font-display font-extrabold text-lg text-[#E8C547] tabular-nums">
+                      {formatSubscriptionPrice('premium', 'monthly')}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2 border-t border-white/10 pt-1.5">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">Yearly</span>
+                    <span className="font-display font-bold text-sm text-white tabular-nums">
+                      {formatSubscriptionPrice('premium', 'yearly')}
+                    </span>
+                  </div>
                 </div>
                 <ul className="mt-4 space-y-2 text-xs text-slate-200 border-t border-white/15 pt-4">
                   {SUBSCRIPTION_PLANS.premium.features.map((f) => (
@@ -644,68 +656,8 @@ export function HomePage() {
         </div>
       </motion.section>
 
-      {/* 7. Client & Agency Reviews */}
-      <motion.section
-        id="home-reviews"
-        initial={{ opacity: 0, y: 14 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, amount: 0.12 }}
-        transition={{ duration: 0.3, ease: 'easeOut' }}
-        className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-16"
-      >
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
-          <div>
-            <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-[#0B1B48]">Verified Client & Agency Reviews</h2>
-            <p className="text-sm text-[#5A6782] mt-1">
-              Feedback from property buyers, diaspora investors, and accredited partner agencies on TREM.
-            </p>
-          </div>
-          <div className="flex items-center gap-1.5 text-sm font-bold text-[#0B1B48]">
-            <Star className="w-4 h-4 fill-[#E8C547] text-[#E8C547]" />
-            <span className="tabular-nums">4.9 / 5</span>
-            <span className="text-xs font-normal text-[#5A6782]">(1,400+ Verified Reviews)</span>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {[
-            {
-              initials: 'TO',
-              name: 'Dr. Tunde Oladipo',
-              role: 'Residential Buyer · Maitama, Abuja',
-              quote:
-                'Verifying title records before committing to a purchase in Abuja used to require weeks of back-and-forth. TREM provided the survey reference and direct broker access upfront.',
-            },
-            {
-              initials: 'CN',
-              name: 'Chinedu Nwosu',
-              role: 'Commercial Acquisition Lead · Victoria Island, Lagos',
-              quote:
-                'TREM gave our investment team clear visibility into vetted commercial and land banking opportunities along the Lekki-Epe corridor with direct agency documentation.',
-            },
-            {
-              initials: 'EO',
-              name: 'Chief Emeka Obi',
-              role: 'Managing Partner · Owerri Heritage Realtors',
-              quote:
-                'As a certified developer in New Owerri, our sales cycle shortened noticeably after upgrading to TREM Premium. Enquiries arrive pre-qualified from serious buyers.',
-            },
-          ].map((t) => (
-            <div key={t.name} className="bg-white rounded-lg border border-[#DCE3F0] p-5 flex flex-col justify-between">
-              <p className="text-xs text-[#334155] leading-relaxed">&ldquo;{t.quote}&rdquo;</p>
-              <div className="mt-4 pt-3 border-t border-[#DCE3F0] flex items-center gap-3">
-                <div className="w-9 h-9 rounded-md bg-[#0B1B48] text-white font-display font-bold text-xs flex items-center justify-center shrink-0">
-                  {t.initials}
-                </div>
-                <div>
-                  <div className="font-display font-bold text-xs text-[#0B1B48]">{t.name}</div>
-                  <div className="text-[11px] text-[#5A6782]">{t.role}</div>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      </motion.section>
+      {/* 7. Client & Agency Testimonials */}
+      <TestimonialsSection />
     </div>
   );
 }

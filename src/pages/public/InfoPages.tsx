@@ -1,7 +1,11 @@
 import { Link } from 'react-router-dom';
 import { CheckCircle2, ShieldCheck, FileCheck, CalendarCheck2, Sparkles } from 'lucide-react';
-import { PROMOTION_PACKAGES, SUBSCRIPTION_PLANS } from '../../shared/commercial';
-import { PriceDisplay } from '../../components/PriceDisplay';
+import {
+  formatPromotionPrice,
+  formatSubscriptionPrice,
+  PROMOTION_PACKAGES,
+  SUBSCRIPTION_PLANS,
+} from '../../shared/commercial';
 
 export function PricingPage() {
   return (
@@ -41,16 +45,30 @@ export function PricingPage() {
                 <h2 className="font-display font-extrabold text-2xl mt-2">{plan.name}</h2>
                 <p className={`text-xs mt-1 ${isPremium ? 'text-slate-300' : 'text-[#5A6782]'}`}>{plan.tagline}</p>
 
-                <div className="mt-5">
-                  <PriceDisplay
-                    amountNgn={plan.monthlyPriceNgn}
-                    suffix=" / month"
-                    className="font-display font-extrabold text-4xl"
-                    usdClassName={`text-xs font-semibold mt-1 ${isPremium ? 'text-slate-300' : 'text-[#5A6782]'}`}
-                  />
+                <div
+                  className={`mt-5 rounded-md p-4 space-y-2 border ${
+                    isPremium ? 'bg-[#071336] border-white/15' : 'bg-[#F4F6FA] border-[#DCE3F0]'
+                  }`}
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className={`text-[11px] font-bold uppercase tracking-wider ${isPremium ? 'text-slate-300' : 'text-[#5A6782]'}`}>
+                      Monthly
+                    </span>
+                    <span className={`font-display font-extrabold text-xl tabular-nums ${isPremium ? 'text-[#E8C547]' : 'text-[#0B1B48]'}`}>
+                      {formatSubscriptionPrice(code, 'monthly')}
+                    </span>
+                  </div>
+                  <div className={`flex items-baseline justify-between gap-2 pt-2 border-t ${isPremium ? 'border-white/10' : 'border-[#DCE3F0]'}`}>
+                    <span className={`text-[11px] font-bold uppercase tracking-wider ${isPremium ? 'text-slate-300' : 'text-[#5A6782]'}`}>
+                      Yearly
+                    </span>
+                    <span className={`font-display font-bold text-base tabular-nums ${isPremium ? 'text-white' : 'text-[#1B3688]'}`}>
+                      {formatSubscriptionPrice(code, 'yearly')}
+                    </span>
+                  </div>
                 </div>
-                <p className={`text-xs mt-1.5 ${isPremium ? 'text-slate-300' : 'text-[#5A6782]'}`}>
-                  Discounts available on 3, 6, and 12-month billing cycles (+7.5% statutory VAT, settled in NGN).
+                <p className={`text-xs mt-2 ${isPremium ? 'text-slate-300' : 'text-[#5A6782]'}`}>
+                  Available on Monthly and Yearly billing cycles (+7.5% statutory VAT).
                 </p>
 
                 <ul className="mt-6 space-y-2.5 text-xs pt-4 border-t border-current/15">
@@ -95,17 +113,17 @@ export function PricingPage() {
                 } flex flex-col justify-between`}
               >
                 <div>
-                  <span className="inline-block px-2 py-0.5 rounded bg-[#EEF2FA] text-[#1B3688] text-[10px] font-bold uppercase">
-                    {pkg.tierLabel}
-                  </span>
-                  <h3 className="font-display font-bold text-xl text-[#0B1B48] mt-2">{pkg.durationLabel}</h3>
-                  <div className="mt-3">
-                    <PriceDisplay
-                      amountNgn={pkg.priceNgn}
-                      className="font-display font-extrabold text-3xl text-[#0B1B48]"
-                      usdClassName="text-xs font-medium text-[#5A6782] mt-0.5"
-                    />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-block px-2 py-0.5 rounded bg-[#EEF2FA] text-[#1B3688] text-[10px] font-bold uppercase">
+                      {pkg.name}
+                    </span>
+                    <span className="text-xs font-bold text-[#5A6782]">{pkg.durationLabel}</span>
                   </div>
+                  <h3 className="font-display font-extrabold text-xl text-[#0B1B48] mt-2">{pkg.name}</h3>
+                  <div className="mt-2 font-display font-extrabold text-2xl text-[#0B1B48] tabular-nums">
+                    {formatPromotionPrice(code)}
+                  </div>
+                  <p className="text-xs text-[#5A6782] mt-0.5">Duration: {pkg.durationLabel}</p>
                   <ul className="mt-4 space-y-2 text-xs text-[#334155] pt-3 border-t border-[#DCE3F0]">
                     {pkg.features.map((f) => (
                       <li key={f} className="flex items-center gap-2">
@@ -206,7 +224,7 @@ export function LegalTrustPage() {
         <div className="space-y-3 text-xs text-[#334155]">
           <div>
             <strong className="text-[#0B1B48]">How do subscriptions work?</strong>
-            <p>Standard (₦5,000/mo) supports up to 5 concurrent listings. Premium (₦9,500/mo) unlocks unlimited inventory and priority agency microsite placement. Indicative USD equivalents are shown for international reference while billing settles in NGN.</p>
+            <p>Standard (₦5,000 / $6 per month or ₦60,000 / $72 per year) supports up to 5 concurrent listings. Premium (₦9,500 / $9 per month or ₦114,000 / $108 per year) unlocks unlimited inventory and priority agency microsite placement.</p>
           </div>
           <div>
             <strong className="text-[#0B1B48]">Can buyers schedule remote video walkthroughs before visiting in person?</strong>

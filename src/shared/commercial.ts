@@ -4,14 +4,19 @@ export interface SubscriptionPlanConfig {
   audience: string;
   tagline: string;
   monthlyPriceNgn: number;
+  monthlyPriceUsd: number;
+  yearlyPriceNgn: number;
+  yearlyPriceUsd: number;
   maxListings: number | null; // null = unlimited
   popular?: boolean;
   features: string[];
 }
 
 export interface BillingDurationConfig {
-  months: 1 | 3 | 6 | 12;
+  months: 1 | 12;
+  cycle: 'monthly' | 'yearly';
   label: string;
+  shortLabel: string;
   discountRate: number;
   badge?: string;
 }
@@ -23,6 +28,7 @@ export interface PromotionPackageConfig {
   durationDays: number;
   durationLabel: string;
   priceNgn: number;
+  priceUsd: number;
   popular?: boolean;
   features: string[];
 }
@@ -41,6 +47,9 @@ export const SUBSCRIPTION_PLANS: Record<'standard' | 'premium', SubscriptionPlan
     audience: 'Individual & Private Landlord',
     tagline: 'List up to 5 verified properties concurrently with direct buyer inquiries.',
     monthlyPriceNgn: 5000,
+    monthlyPriceUsd: 6,
+    yearlyPriceNgn: 60000,
+    yearlyPriceUsd: 72,
     maxListings: 5,
     features: [
       'Display up to 5 properties concurrently',
@@ -55,6 +64,9 @@ export const SUBSCRIPTION_PLANS: Record<'standard' | 'premium', SubscriptionPlan
     audience: 'Agencies & High-Volume Developers',
     tagline: 'Unlimited property syndication with priority homepage and search visibility.',
     monthlyPriceNgn: 9500,
+    monthlyPriceUsd: 9,
+    yearlyPriceNgn: 114000,
+    yearlyPriceUsd: 108,
     maxListings: null,
     popular: true,
     features: [
@@ -67,20 +79,19 @@ export const SUBSCRIPTION_PLANS: Record<'standard' | 'premium', SubscriptionPlan
 };
 
 export const BILLING_DURATIONS: BillingDurationConfig[] = [
-  { months: 1, label: '1 Month', discountRate: 0 },
-  { months: 3, label: '3 Months', discountRate: 0.05, badge: 'Save 5%' },
-  { months: 6, label: '6 Months', discountRate: 0.1, badge: 'Save 10%' },
-  { months: 12, label: '1 Year (Annual)', discountRate: 0.2, badge: 'Save 20%' },
+  { months: 1, cycle: 'monthly', label: 'Monthly', shortLabel: 'per month', discountRate: 0 },
+  { months: 12, cycle: 'yearly', label: 'Yearly', shortLabel: 'per year', discountRate: 0 },
 ];
 
 export const PROMOTION_PACKAGES: Record<'promo_1w' | 'promo_2w' | 'promo_1m', PromotionPackageConfig> = {
   promo_1w: {
     code: 'promo_1w',
-    tierLabel: 'BASIC PACKAGE',
-    name: '1 Week Exposure',
+    tierLabel: 'BASIC',
+    name: 'BASIC',
     durationDays: 7,
-    durationLabel: 'One Week (7 Days)',
+    durationLabel: '1 Week',
     priceNgn: 10500,
+    priceUsd: 10,
     features: [
       'Category search top placement',
       '2x algorithmic search priority',
@@ -89,11 +100,12 @@ export const PROMOTION_PACKAGES: Record<'promo_1w' | 'promo_2w' | 'promo_1m', Pr
   },
   promo_2w: {
     code: 'promo_2w',
-    tierLabel: 'GROWTH ACCELERATION',
-    name: '2 Weeks Dominance',
+    tierLabel: 'BASIC PLUS',
+    name: 'BASIC PLUS',
     durationDays: 14,
-    durationLabel: 'Two Weeks (14 Days)',
+    durationLabel: '2 Weeks',
     priceNgn: 16500,
+    priceUsd: 15,
     popular: true,
     features: [
       'Top 5 ranking in city & regional search results',
@@ -104,11 +116,12 @@ export const PROMOTION_PACKAGES: Record<'promo_1w' | 'promo_2w' | 'promo_1m', Pr
   },
   promo_1m: {
     code: 'promo_1m',
-    tierLabel: 'INSTITUTIONAL TIER',
-    name: '1 Month Spotlight',
+    tierLabel: 'EXCLUSIVE',
+    name: 'EXCLUSIVE',
     durationDays: 30,
-    durationLabel: 'One Month (30 Days)',
+    durationLabel: '1 Month',
     priceNgn: 22500,
+    priceUsd: 20,
     features: [
       'Homepage curated showcase placement',
       'Dedicated alert to verified property seekers',
@@ -118,20 +131,49 @@ export const PROMOTION_PACKAGES: Record<'promo_1w' | 'promo_2w' | 'promo_1m', Pr
   },
 };
 
+export function formatMoney(amountNgn: number): string {
+  return `₦${Math.round(amountNgn).toLocaleString('en-NG')}`;
+}
+
+export function formatFixedUsd(amountUsd: number): string {
+  return `$${Math.round(amountUsd).toLocaleString('en-US')}`;
+}
+
+export function formatSubscriptionPrice(
+  planCode: 'standard' | 'premium',
+  cycle: 'monthly' | 'yearly'
+): string {
+  const plan = SUBSCRIPTION_PLANS[planCode];
+  if (cycle === 'yearly') {
+    return `${formatMoney(plan.yearlyPriceNgn)} / ${formatFixedUsd(plan.yearlyPriceUsd)} per year`;
+  }
+  return `${formatMoney(plan.monthlyPriceNgn)} / ${formatFixedUsd(plan.monthlyPriceUsd)} per month`;
+}
+
+export function formatPromotionPrice(packageCode: 'promo_1w' | 'promo_2w' | 'promo_1m'): string {
+  const pkg = PROMOTION_PACKAGES[packageCode];
+  return `${formatFixedUsd(pkg.priceUsd)} / ${formatMoney(pkg.priceNgn)}`;
+}
+
 export function calculateSubscriptionQuote(planCode: 'standard' | 'premium', months: 1 | 3 | 6 | 12) {
   const plan = SUBSCRIPTION_PLANS[planCode];
-  const duration = BILLING_DURATIONS.find((d) => d.months === months) ?? BILLING_DURATIONS[0];
-  const grossNgn = plan.monthlyPriceNgn * months;
-  const discountNgn = Math.round(grossNgn * duration.discountRate);
-  const netNgn = grossNgn - discountNgn;
+  const isYearly = months === 12;
+  const duration = BILLING_DURATIONS.find((d) => d.months === (isYearly ? 12 : 1)) ?? BILLING_DURATIONS[0];
+  const grossNgn = isYearly ? plan.yearlyPriceNgn : plan.monthlyPriceNgn * months;
+  const grossUsd = isYearly ? plan.yearlyPriceUsd : plan.monthlyPriceUsd * months;
+  const discountNgn = 0;
+  const netNgn = grossNgn;
+  const netUsd = grossUsd;
   const vatNgn = Math.round(netNgn * COMMERCIAL_CONFIG.vatRate);
   const totalNgn = netNgn + vatNgn;
   return {
     plan,
     duration,
     grossNgn,
+    grossUsd,
     discountNgn,
     netNgn,
+    netUsd,
     vatNgn,
     totalNgn,
   };
@@ -140,16 +182,14 @@ export function calculateSubscriptionQuote(planCode: 'standard' | 'premium', mon
 export function calculatePromotionQuote(packageCode: 'promo_1w' | 'promo_2w' | 'promo_1m') {
   const pkg = PROMOTION_PACKAGES[packageCode];
   const netNgn = pkg.priceNgn;
+  const netUsd = pkg.priceUsd;
   const vatNgn = Math.round(netNgn * COMMERCIAL_CONFIG.vatRate);
   const totalNgn = netNgn + vatNgn;
   return {
     pkg,
     netNgn,
+    netUsd,
     vatNgn,
     totalNgn,
   };
-}
-
-export function formatMoney(amountNgn: number): string {
-  return `₦${Math.round(amountNgn).toLocaleString('en-NG')}`;
 }

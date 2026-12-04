@@ -51,6 +51,18 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
 
           <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-200">
             <NavLink
+              to="/"
+              end
+              aria-label="Home"
+              title="Home"
+              className={({ isActive }) =>
+                `inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:text-[#E8C547] ${isActive ? 'text-[#E8C547] font-semibold' : ''}`
+              }
+            >
+              <Home className="w-4 h-4 shrink-0" />
+              <span>Home</span>
+            </NavLink>
+            <NavLink
               to="/explore"
               className={({ isActive }) =>
                 `whitespace-nowrap shrink-0 transition-colors hover:text-[#E8C547] ${isActive ? 'text-[#E8C547] font-semibold' : ''}`
@@ -79,6 +91,22 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
           </nav>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <NavLink
+              to="/"
+              end
+              aria-label="Home"
+              title="Home"
+              className={({ isActive }) =>
+                `lg:hidden p-2 rounded-md border transition-colors ${
+                  isActive
+                    ? 'border-[#E8C547] bg-[#E8C547]/15 text-[#E8C547]'
+                    : 'border-white/15 bg-[#0B1B48] text-white hover:bg-white/10'
+                }`
+              }
+            >
+              <Home className="w-4 h-4" />
+            </NavLink>
+
             <Link
               to="/seeker"
               aria-label="Saved properties"

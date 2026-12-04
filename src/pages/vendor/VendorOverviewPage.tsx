@@ -3,7 +3,11 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, Building2, Eye, Megaphone, MessageSquare, PlusCircle, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { EnquiryRecord, PropertyListing, SubscriptionRecord, VendorProfile } from '../../shared/types';
-import { PROMOTION_PACKAGES } from '../../shared/commercial';
+import {
+  formatPromotionPrice,
+  formatSubscriptionPrice,
+  PROMOTION_PACKAGES,
+} from '../../shared/commercial';
 import { getVerificationMeta } from '../../shared/verification';
 import { getVendorOverviewLocal, updateVendorEnquiryStatusLocal } from '../../lib/localStore';
 import { PortalShell } from '../../components/PortalShell';
@@ -292,9 +296,15 @@ export function VendorOverviewPage() {
                   </span>
                 </div>
                 {data.subscription && (
-                  <p className="text-xs text-[#5A6782]">
-                    Renews: {new Date(data.subscription.expiresAt).toLocaleDateString()}
-                  </p>
+                  <div className="space-y-0.5 text-xs text-[#5A6782]">
+                    <p className="font-semibold text-[#0B1B48] tabular-nums">
+                      {formatSubscriptionPrice(
+                        data.subscription.planCode,
+                        data.subscription.billingMonths === 12 ? 'yearly' : 'monthly'
+                      )}
+                    </p>
+                    <p>Renews: {new Date(data.subscription.expiresAt).toLocaleDateString()}</p>
+                  </div>
                 )}
                 <Link
                   to="/vendor/billing"
@@ -315,17 +325,13 @@ export function VendorOverviewPage() {
                   {(['promo_1w', 'promo_2w', 'promo_1m'] as const).map((code) => {
                     const pkg = PROMOTION_PACKAGES[code];
                     return (
-                      <div key={code} className="py-2.5 flex items-center justify-between text-xs">
+                      <div key={code} className="py-2.5 flex items-center justify-between text-xs gap-2">
                         <div>
                           <div className="font-bold text-[#0B1B48]">{pkg.name}</div>
                           <div className="text-[11px] text-[#5A6782]">{pkg.durationLabel}</div>
                         </div>
-                        <div className="text-right">
-                          <PriceDisplay
-                            amountNgn={pkg.priceNgn}
-                            className="font-display font-bold text-[#0B1B48]"
-                            usdClassName="text-[10px] font-medium text-[#5A6782] tabular-nums"
-                          />
+                        <div className="text-right font-display font-bold text-[#0B1B48] tabular-nums whitespace-nowrap">
+                          {formatPromotionPrice(code)}
                         </div>
                       </div>
                     );

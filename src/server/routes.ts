@@ -1944,7 +1944,7 @@ export function createApiRouter() {
         `INSERT INTO payment_orders (
           id, reference, user_id, vendor_id, order_type, target_id, payment_method,
           subtotal_ngn, discount_ngn, vat_ngn, total_ngn, total_usd, status, idempotency_key, created_at
-        ) VALUES (?, ?, ?, ?, 'subscription', ?, ?, ?, ?, ?, ?, 0, 'pending', ?, ?)`
+        ) VALUES (?, ?, ?, ?, 'subscription', ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
       ).run(
         orderId,
         reference,
@@ -1956,6 +1956,7 @@ export function createApiRouter() {
         quote.discountNgn,
         quote.vatNgn,
         quote.totalNgn,
+        quote.netUsd,
         data.idempotencyKey,
         now
       );
@@ -1998,7 +1999,7 @@ export function createApiRouter() {
       `INSERT INTO payment_orders (
         id, reference, user_id, vendor_id, order_type, target_id, payment_method,
         subtotal_ngn, discount_ngn, vat_ngn, total_ngn, total_usd, status, idempotency_key, created_at
-      ) VALUES (?, ?, ?, ?, 'promotion', ?, ?, ?, 0, ?, ?, 0, 'pending', ?, ?)`
+      ) VALUES (?, ?, ?, ?, 'promotion', ?, ?, ?, 0, ?, ?, ?, 'pending', ?, ?)`
     ).run(
       orderId,
       reference,
@@ -2009,6 +2010,7 @@ export function createApiRouter() {
       quote.netNgn,
       quote.vatNgn,
       quote.totalNgn,
+      quote.netUsd,
       data.idempotencyKey,
       now
     );

@@ -14,6 +14,7 @@ import {
   updateVendorProfileLocal,
 } from '../../lib/localStore';
 import type { AgencyTeamMember, EnquiryRecord, KycDocument, PaymentOrder, SubscriptionRecord } from '../../shared/types';
+import { formatSubscriptionPrice } from '../../shared/commercial';
 import { getVerificationMeta } from '../../shared/verification';
 import { PortalShell } from '../../components/PortalShell';
 import { PriceDisplay } from '../../components/PriceDisplay';
@@ -138,11 +139,13 @@ export function VendorBillingPage() {
           <div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Current Entitlement</span>
             <h1 className="font-display font-extrabold text-2xl text-[#0B1B48] mt-1">
-              {sub ? `${sub.planCode === 'premium' ? 'Premium Package' : 'Standard Package'} (${sub.billingMonths} Months)` : 'No Active Subscription'}
+              {sub
+                ? `${sub.planCode === 'premium' ? 'Premium Package' : 'Standard Package'} (${sub.billingMonths === 12 ? 'Yearly' : 'Monthly'})`
+                : 'No Active Subscription'}
             </h1>
             {sub && (
               <p className="text-xs text-[#5A6782] mt-1">
-                Active through {new Date(sub.expiresAt).toLocaleDateString()} · Auto-renew {sub.autoRenew ? 'Enabled' : 'Disabled'}
+                Rate: <strong className="text-[#0B1B48]">{formatSubscriptionPrice(sub.planCode, sub.billingMonths === 12 ? 'yearly' : 'monthly')}</strong> · Active through {new Date(sub.expiresAt).toLocaleDateString()} · Auto-renew {sub.autoRenew ? 'Enabled' : 'Disabled'}
               </p>
             )}
           </div>

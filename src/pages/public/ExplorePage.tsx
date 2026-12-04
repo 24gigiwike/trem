@@ -206,6 +206,12 @@ export function ExplorePage() {
 
   return (
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-8">
+      <div className="bg-[#071336] border border-[#1B3688] rounded-lg px-5 py-4 mb-5">
+        <p className="font-display font-bold text-sm sm:text-base text-[#E8C547] leading-relaxed">
+          Don’t get stuck with limited options. Explore The Real Estate Marketplace to find properties that suit your desire, budget, location and purpose.
+        </p>
+      </div>
+
       <div className="bg-white rounded-lg border border-[#DCE3F0] p-5 sm:p-6 mb-6">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div>

@@ -8,7 +8,12 @@ import {
   getVendorPropertiesLocal,
 } from '../../lib/localStore';
 import type { PromotionRecord, PropertyListing } from '../../shared/types';
-import { calculatePromotionQuote, PROMOTION_PACKAGES } from '../../shared/commercial';
+import {
+  calculatePromotionQuote,
+  formatMoney,
+  formatPromotionPrice,
+  PROMOTION_PACKAGES,
+} from '../../shared/commercial';
 import { PortalShell } from '../../components/PortalShell';
 import { SafeImage } from '../../components/SafeImage';
 import { PriceDisplay } from '../../components/PriceDisplay';
@@ -141,7 +146,7 @@ export function VendorPromotionPage() {
                 <div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="px-2.5 py-0.5 rounded bg-[#EEF2FA] text-[#1B3688] text-[10px] font-bold uppercase">
-                      {pkg.tierLabel}
+                      {pkg.name}
                     </span>
                     {pkg.popular && (
                       <span className="px-2 py-0.5 rounded bg-[#E8C547] text-[#0B1B48] text-[10px] font-bold uppercase">
@@ -150,13 +155,9 @@ export function VendorPromotionPage() {
                     )}
                   </div>
                   <h2 className="font-display font-extrabold text-xl text-[#0B1B48] mt-3">{pkg.name}</h2>
-                  <p className="text-xs text-[#5A6782]">{pkg.durationLabel}</p>
-                  <div className="mt-4">
-                    <PriceDisplay
-                      amountNgn={pkg.priceNgn}
-                      className="font-display font-extrabold text-3xl text-[#0B1B48]"
-                      usdClassName="text-xs font-medium text-[#5A6782] mt-0.5 tabular-nums"
-                    />
+                  <p className="text-xs font-semibold text-[#5A6782] mt-0.5">Duration: {pkg.durationLabel}</p>
+                  <div className="mt-3 font-display font-extrabold text-2xl text-[#0B1B48] tabular-nums">
+                    {formatPromotionPrice(code)}
                   </div>
                   <ul className="mt-4 space-y-2 text-xs text-[#334155]">
                     {pkg.features.map((f) => (
@@ -220,29 +221,30 @@ export function VendorPromotionPage() {
             <div className="p-3.5 rounded-md bg-[#EEF2FA] flex items-center justify-between text-xs">
               <div>
                 <div className="font-bold text-[#0B1B48]">{quote.pkg.name}</div>
-                <div className="text-[#5A6782]">{quote.pkg.durationLabel}</div>
+                <div className="text-[#5A6782]">Duration: {quote.pkg.durationLabel}</div>
               </div>
-              <span className="px-2.5 py-1 rounded bg-white font-bold text-[#1B3688]">{quote.pkg.durationDays} Days</span>
+              <span className="px-2.5 py-1 rounded bg-white font-bold text-[#1B3688]">{quote.pkg.durationLabel}</span>
             </div>
 
             <div className="space-y-2 text-xs border-b border-[#DCE3F0] pb-3">
-              <div className="flex justify-between">
-                <span className="text-[#5A6782]">Base Promotion Fee</span>
-                <span className="font-bold tabular-nums">₦{quote.netNgn.toLocaleString()}</span>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#5A6782]">Package Price ({quote.pkg.name})</span>
+                <span className="font-bold tabular-nums">{formatPromotionPrice(packageCode)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#5A6782]">7.5% Federal VAT</span>
-                <span className="font-bold tabular-nums">₦{quote.vatNgn.toLocaleString()}</span>
+                <span className="font-bold tabular-nums">{formatMoney(quote.vatNgn)}</span>
               </div>
             </div>
 
             <div>
               <div className="text-[10px] font-bold uppercase text-[#5A6782]">Total Payable Now (Settled in NGN)</div>
-              <PriceDisplay
-                amountNgn={quote.totalNgn}
-                className="font-display font-extrabold text-3xl text-[#0B1B48]"
-                usdClassName="text-xs font-medium text-[#5A6782] mt-0.5 tabular-nums"
-              />
+              <div className="font-display font-extrabold text-3xl text-[#0B1B48] tabular-nums mt-0.5">
+                {formatMoney(quote.totalNgn)}
+              </div>
+              <div className="text-xs font-medium text-[#5A6782] mt-0.5 tabular-nums">
+                Base rate: {formatPromotionPrice(packageCode)} ({quote.pkg.durationLabel})
+              </div>
             </div>
 
             {error && <p className="text-xs font-bold text-red-600">{error}</p>}
@@ -290,7 +292,11 @@ export function VendorPromotionPage() {
                       <td className="py-3 px-4 font-semibold text-[#0B1B48]">
                         {c.propertyRef} — {c.propertyTitle}
                       </td>
-                      <td className="py-3 px-4">{PROMOTION_PACKAGES[c.packageCode]?.name || c.packageCode}</td>
+                      <td className="py-3 px-4">
+                        {PROMOTION_PACKAGES[c.packageCode]
+                          ? `${PROMOTION_PACKAGES[c.packageCode].name} (${PROMOTION_PACKAGES[c.packageCode].durationLabel}) · ${formatPromotionPrice(c.packageCode)}`
+                          : c.packageCode}
+                      </td>
                       <td className="py-3 px-4 tabular-nums text-[#5A6782]">{new Date(c.expiresAt).toLocaleDateString()}</td>
                       <td className="py-3 px-4 text-right font-bold tabular-nums">{c.viewsGenerated.toLocaleString()}</td>
                       <td className="py-3 px-4 text-right font-bold tabular-nums">{c.leadsGenerated}</td>
