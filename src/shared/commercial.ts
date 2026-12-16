@@ -33,7 +33,8 @@ export interface PromotionPackageConfig {
   features: string[];
 }
 
-export const TREM_LOGO_URL = 'https://ik.imagekit.io/019999great/logotrem.png';
+export const TREMP_LOGO_URL = 'https://media.broadbrand.com.ng/image/IMG_0766.PNG';
+export const TREM_LOGO_URL = TREMP_LOGO_URL;
 
 export const COMMERCIAL_CONFIG = {
   vatRate: 0.075, // 7.5% Federal VAT
@@ -53,7 +54,7 @@ export const SUBSCRIPTION_PLANS: Record<'standard' | 'premium', SubscriptionPlan
     maxListings: 5,
     features: [
       'Display up to 5 properties concurrently',
-      'Standard TREM listing showcase & mobile profile',
+      'Standard TREMP listing showcase & mobile profile',
       'Direct WhatsApp & verified mobile inquiries',
       'Standard search directory placement',
     ],

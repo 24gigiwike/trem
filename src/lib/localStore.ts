@@ -891,7 +891,7 @@ function titleFromEmail(email: string): { firstName: string; lastName: string } 
   if (pieces.length >= 2) {
     return { firstName: cap(pieces[0]), lastName: cap(pieces[1]) };
   }
-  return { firstName: cap(pieces[0] || 'TREM'), lastName: 'User' };
+  return { firstName: cap(pieces[0] || 'TREMP'), lastName: 'User' };
 }
 
 function ensureVendorForUser(
@@ -946,8 +946,8 @@ function ensureVendorForUser(
       country: 'Nigeria',
       bio:
         targetEntityType === 'agency'
-          ? `${baseName} is a real estate brokerage workspace registered on TREM for multi-property portfolio management and buyer enquiries.`
-          : `${baseName} is an independent property owner & vendor workspace on TREM.`,
+          ? `${baseName} is a real estate brokerage workspace registered on TREMP for multi-property portfolio management and buyer enquiries.`
+          : `${baseName} is an independent property owner & vendor workspace on TREMP.`,
       logoUrl: '/src/assets/images/avatar_chief_emeka_1795687719662.jpg',
       verificationStatus: 'unverified',
       verificationNotes: 'Submit identity and business registration credentials to begin KYC verification.',

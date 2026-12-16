@@ -386,7 +386,7 @@ export function PropertyDetailPage() {
           <div className="bg-white rounded-lg border border-[#DCE3F0] p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#DCE3F0]">
               <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#1B3688]">TREM Certified Authenticity</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#1B3688]">TREMP Certified Authenticity</span>
                 <h2 className="font-display font-bold text-lg text-[#0B1B48]">Government Title & Registry Verification</h2>
               </div>
               <span className="px-2.5 py-1 rounded-md bg-[#DCFCE7] text-[#15803D] text-xs font-bold">
@@ -665,7 +665,7 @@ export function PropertyDetailPage() {
             <div className="space-y-2">
               <a
                 href={`https://wa.me/${vendor.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-                  `Hello ${vendor.businessName}, I am interested in ${property.refCode} (${property.title}) on TREM.`
+                  `Hello ${vendor.businessName}, I am interested in ${property.refCode} (${property.title}) on TREMP.`
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"

@@ -307,7 +307,7 @@ export function createApiRouter() {
         data.city || 'Lagos',
         data.state || 'Lagos',
         data.country || 'Nigeria',
-        `${bizName} — Registered TREM ${data.role === 'agency' ? 'real estate brokerage' : 'independent vendor'}.`,
+        `${bizName} — Registered TREMP ${data.role === 'agency' ? 'real estate brokerage' : 'independent vendor'}.`,
         String(new Date().getFullYear()),
         now
       );
@@ -324,7 +324,7 @@ export function createApiRouter() {
 
     createNotification(
       userId,
-      'Welcome to TREM',
+      'Welcome to TREMP',
       data.role === 'seeker'
         ? 'Your Property Seeker account is ready. Save listings and schedule inspections.'
         : 'Complete OTP verification, choose a subscription plan, and upload KYC credentials to publish listings.',
@@ -402,7 +402,7 @@ export function createApiRouter() {
       return;
     }
     if (row.status === 'suspended') {
-      res.status(403).json({ error: 'Account suspended. Contact TREM compliance support.' });
+      res.status(403).json({ error: 'Account suspended. Contact TREMP compliance support.' });
       return;
     }
 
@@ -538,7 +538,7 @@ export function createApiRouter() {
           adminUserId,
           parsed.data.email.toLowerCase(),
           hashPassword(crypto.randomBytes(24).toString('hex')),
-          parsed.data.firstName || 'TREM',
+          parsed.data.firstName || 'TREMP',
           parsed.data.lastName || 'Administrator',
           now
         );
@@ -554,7 +554,7 @@ export function createApiRouter() {
         adminUserId,
         parsed.data.email.toLowerCase(),
         passHash,
-        parsed.data.firstName || 'TREM',
+        parsed.data.firstName || 'TREMP',
         parsed.data.lastName || 'Administrator',
         now
       );
@@ -2179,7 +2179,7 @@ export function createApiRouter() {
         createNotification(
           String(order.user_id),
           'Subscription Activated',
-          `Payment ${payload.reference} verified. Your TREM vendor subscription is now active.`,
+          `Payment ${payload.reference} verified. Your TREMP vendor subscription is now active.`,
           '/vendor/billing'
         );
       } else if (order.order_type === 'promotion') {
@@ -2473,7 +2473,7 @@ export function createApiRouter() {
     createNotification(
       prop.user_id,
       `Listing ${parsed.data.status === 'published' ? 'Published' : parsed.data.status}`,
-      `${prop.title} was reviewed by TREM Moderation.${parsed.data.note ? ` Note: ${parsed.data.note}` : ''}`,
+      `${prop.title} was reviewed by TREMP Moderation.${parsed.data.note ? ` Note: ${parsed.data.note}` : ''}`,
       '/vendor/properties'
     );
     writeAuditLog(

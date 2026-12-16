@@ -82,7 +82,7 @@ export function AuthGatewayPage() {
             <div className="inline-block border-l-2 border-[#E8C547] pl-2.5 text-[#E8C547] text-[10px] font-bold uppercase tracking-wider mb-2">
               Africa-Focused Real Estate Portal · Global Access
             </div>
-            <h1 className="font-display font-extrabold text-3xl sm:text-4xl">Welcome to TREM</h1>
+            <h1 className="font-display font-extrabold text-3xl sm:text-4xl">Welcome to TREMP</h1>
             <p className="text-sm text-slate-300 mt-1 max-w-xl">
               The Real Estate Marketplace. Choose your account category or enter your Seeker, Vendor, or Agency workspace directly.
             </p>
@@ -272,7 +272,7 @@ export function AuthGatewayPage() {
         {mode === 'login' && (
           <div className="max-w-md mx-auto bg-white rounded-lg border border-[#DCE3F0] p-6 sm:p-8 space-y-5">
             <div>
-              <h2 className="font-display font-extrabold text-2xl text-[#0B1B48]">Sign In to TREM Portal</h2>
+              <h2 className="font-display font-extrabold text-2xl text-[#0B1B48]">Sign In to TREMP Portal</h2>
               <p className="text-xs text-[#5A6782] mt-1">
                 Enter your details and choose your workspace category for immediate portal access.
               </p>

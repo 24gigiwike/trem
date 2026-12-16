@@ -239,7 +239,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
 
         <div className="border-t border-white/10">
           <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-400">
-            <span>Copyright © {new Date().getFullYear()} The Real Estate Marketplace (TREM). All rights reserved.</span>
+            <span>Copyright © {new Date().getFullYear()} The Real Estate Marketplace (TREMP). All rights reserved.</span>
             <span>Owerri, Imo State & Lagos, Nigeria</span>
           </div>
         </div>

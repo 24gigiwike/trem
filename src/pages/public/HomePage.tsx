@@ -164,7 +164,7 @@ export function HomePage() {
                 Discover verified residential, commercial, land banking, and buy-and-build properties across Africa.
               </p>
               <p className="text-sm text-slate-300 max-w-xl leading-relaxed">
-                TREM connects property seekers, diaspora buyers, and institutional investors directly with vetted real estate agencies, licensed developers, and verified property owners.
+                TREMP connects property seekers, diaspora buyers, and institutional investors directly with vetted real estate agencies, licensed developers, and verified property owners.
               </p>
 
               <div className="grid grid-cols-3 gap-6 pt-4 border-t border-white/15 max-w-lg">
@@ -438,7 +438,7 @@ export function HomePage() {
             <span className="inline-block border-l-2 border-[#E8C547] pl-2.5 text-[#E8C547] text-[11px] font-bold uppercase tracking-wider">
               Vendor & Agency Membership
             </span>
-            <h2 className="font-display font-extrabold text-2xl sm:text-3xl mt-2">Enlist Your Properties on TREM</h2>
+            <h2 className="font-display font-extrabold text-2xl sm:text-3xl mt-2">Enlist Your Properties on TREMP</h2>
             <p className="text-sm text-slate-300 mt-2">
               Join certified real estate agencies, commercial developers, and independent property owners showcasing verified inventory to qualified buyers across Africa and the diaspora.
             </p>
@@ -695,7 +695,7 @@ export function HomePage() {
           <div className="max-w-2xl mb-8">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Marketplace Standards</span>
             <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-[#0B1B48] mt-1">
-              Why Property Seekers and Agencies Across Africa Trust TREM
+              Why Property Seekers and Agencies Across Africa Trust TREMP
             </h2>
             <p className="text-sm text-[#5A6782] mt-2">
               Structured vetting, title documentation checks, and direct seller accountability eliminate avoidable risk across high-growth African real estate markets.

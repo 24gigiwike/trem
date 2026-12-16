@@ -45,7 +45,7 @@ function resolveInitialNgnPerUsd(): number | null {
 
 export const EXCHANGE_RATE_CONFIG: ExchangeRateConfig = {
   ngnPerUsd: resolveInitialNgnPerUsd(),
-  source: 'TREM Central Indicative FX Config',
+  source: 'TREMP Central Indicative FX Config',
 };
 
 const listeners = new Set<() => void>();

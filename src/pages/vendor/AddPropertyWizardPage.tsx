@@ -1047,7 +1047,7 @@ export function AddPropertyWizardPage() {
                 </div>
 
                 <div>
-                  <span className="block text-xs font-bold text-[#5A6782] mb-2">Or Add Verified TREM Sample Media</span>
+                  <span className="block text-xs font-bold text-[#5A6782] mb-2">Or Add Verified TREMP Sample Media</span>
                   <div className="flex flex-wrap gap-2">
                     {CURATED_GALLERY_ASSETS.map((asset, idx) => (
                       <button

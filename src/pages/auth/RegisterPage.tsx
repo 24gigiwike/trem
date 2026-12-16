@@ -48,7 +48,7 @@ export function RegisterPage() {
       return;
     }
     if (!acceptTerms || !acceptPrivacy) {
-      setError('You must accept the TREM Terms of Service and Privacy Policy.');
+      setError('You must accept the TREMP Terms of Service and Privacy Policy.');
       return;
     }
 
@@ -89,9 +89,9 @@ export function RegisterPage() {
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
           <div>
             <div className="text-xs text-[#5A6782]">
-              TREM Portal / <span className="font-semibold text-[#0B1B48]">{role === 'agency' ? 'Real Estate Agency' : role === 'vendor' ? 'Independent Vendor' : 'Property Seeker'} Onboarding</span>
+              TREMP Portal / <span className="font-semibold text-[#0B1B48]">{role === 'agency' ? 'Real Estate Agency' : role === 'vendor' ? 'Independent Vendor' : 'Property Seeker'} Onboarding</span>
             </div>
-            <h1 className="font-display font-extrabold text-3xl text-[#0B1B48] mt-1">Create Your TREM Profile</h1>
+            <h1 className="font-display font-extrabold text-3xl text-[#0B1B48] mt-1">Create Your TREMP Profile</h1>
             <p className="text-xs sm:text-sm text-[#5A6782] mt-1">
               Enter your details below for immediate access to your Africa-focused real estate workspace.
             </p>
@@ -256,7 +256,7 @@ export function RegisterPage() {
                   <div className="space-y-2 pt-2 text-xs text-[#334155]">
                     <label className="flex items-start gap-2 cursor-pointer">
                       <input type="checkbox" checked={acceptTerms} onChange={(e) => setAcceptTerms(e.target.checked)} className="mt-0.5 accent-[#0B1B48]" />
-                      <span>I agree to the TREM Terms of Service and Vendor Operating Guidelines.</span>
+                      <span>I agree to the TREMP Terms of Service and Vendor Operating Guidelines.</span>
                     </label>
                     <label className="flex items-start gap-2 cursor-pointer">
                       <input type="checkbox" checked={acceptPrivacy} onChange={(e) => setAcceptPrivacy(e.target.checked)} className="mt-0.5 accent-[#0B1B48]" />
@@ -287,7 +287,7 @@ export function RegisterPage() {
             <div className="bg-[#0B1B48] text-white rounded-lg p-6 space-y-4">
               <div className="flex items-center gap-2 text-[#E8C547] font-display font-bold text-base">
                 <ShieldCheck className="w-5 h-5" />
-                <span>TREM Marketplace Standards</span>
+                <span>TREMP Marketplace Standards</span>
               </div>
               <div className="space-y-3 text-xs text-slate-300 leading-relaxed">
                 <div>
@@ -312,7 +312,7 @@ export function RegisterPage() {
                 <PhoneCall className="w-4 h-4 text-[#1B3688]" />
                 <div>
                   <div className="font-bold text-[#0B1B48]">Support & Onboarding Desk</div>
-                  <div className="text-[#5A6782] tabular-nums">+234 (0) 800 TREM REAL</div>
+                  <div className="text-[#5A6782] tabular-nums">+234 (0) 800 TREMP REAL</div>
                 </div>
               </div>
             </div>

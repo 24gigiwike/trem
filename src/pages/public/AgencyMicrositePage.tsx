@@ -245,7 +245,7 @@ export function AgencyMicrositePage() {
                 </div>
                 <h1 className="font-display font-extrabold text-2xl sm:text-4xl">{agency.businessName}</h1>
                 <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl">
-                  {agency.city}, {agency.state}{agency.country ? `, ${agency.country}` : ''} · TREM Real Estate Partner
+                  {agency.city}, {agency.state}{agency.country ? `, ${agency.country}` : ''} · TREMP Real Estate Partner
                 </p>
               </div>
             </div>
@@ -313,7 +313,7 @@ export function AgencyMicrositePage() {
           </div>
           <div>
             <div className="font-display font-extrabold text-xl text-[#0B1B48] tabular-nums">{agency.memberSince}</div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-[#5A6782]">TREM Member Since</div>
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#5A6782]">TREMP Member Since</div>
           </div>
           <div>
             <div className="font-display font-extrabold text-xl text-[#0B1B48] tabular-nums flex items-center justify-center sm:justify-start gap-1">
@@ -478,7 +478,7 @@ export function AgencyMicrositePage() {
             >
               <div className="bg-[#0B1B48] text-white p-5 flex items-center justify-between">
                 <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#E8C547]">TREM Verified Gateway</span>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#E8C547]">TREMP Verified Gateway</span>
                   <h3 className="font-display font-bold text-lg">Formal Inquiry Desk</h3>
                   <p className="text-xs text-slate-300">To: {agency.businessName}</p>
                 </div>
@@ -565,7 +565,7 @@ export function AgencyMicrositePage() {
 
                 <div className="p-3 rounded-md bg-[#EEF2FA] text-xs text-[#334155] flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-[#16A34A] shrink-0" />
-                  <span>Protected under TREM anti-fraud and compliance verification standards.</span>
+                  <span>Protected under TREMP anti-fraud and compliance verification standards.</span>
                 </div>
 
                 {sentErr && <p className="text-xs text-red-600 font-semibold">{sentErr}</p>}

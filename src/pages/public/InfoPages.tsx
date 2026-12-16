@@ -153,7 +153,7 @@ export function HowItWorksPage() {
     <div className="max-w-[1100px] mx-auto px-4 sm:px-6 py-12 space-y-10">
       <div className="text-center max-w-2xl mx-auto">
         <span className="text-xs font-bold uppercase tracking-wider text-[#1B3688]">Marketplace Protocol</span>
-        <h1 className="font-display font-extrabold text-3xl text-[#0B1B48] mt-1">How TREM Protects Buyers & Vendors</h1>
+        <h1 className="font-display font-extrabold text-3xl text-[#0B1B48] mt-1">How TREMP Protects Buyers & Vendors</h1>
         <p className="text-sm text-[#5A6782] mt-2">
           Every listing moves through identity accreditation, cadastral title checks, and direct inspection scheduling before public syndication.
         </p>
@@ -164,7 +164,7 @@ export function HowItWorksPage() {
           {
             icon: ShieldCheck,
             title: '1. CAC & SCUML Accreditation',
-            body: 'Agencies and independent vendors submit corporate registration (CAC), Federal TIN, and SCUML / identity documents reviewed by TREM Compliance.',
+            body: 'Agencies and independent vendors submit corporate registration (CAC), Federal TIN, and SCUML / identity documents reviewed by TREMP Compliance.',
           },
           {
             icon: FileCheck,
@@ -201,7 +201,7 @@ export function LegalTrustPage() {
       <section id="terms" className="bg-white rounded-lg border border-[#DCE3F0] p-6 space-y-2">
         <h2 className="font-display font-bold text-lg text-[#0B1B48]">Marketplace Terms of Service</h2>
         <p className="text-xs text-[#334155] leading-relaxed">
-          Vendors and agencies publishing on TREM certify that all title documents, survey coordinates, and property representations are genuine and authorized by the legal title holder. Fraudulent submissions lead to permanent suspension and audit logging.
+          Vendors and agencies publishing on TREMP certify that all title documents, survey coordinates, and property representations are genuine and authorized by the legal title holder. Fraudulent submissions lead to permanent suspension and audit logging.
         </p>
       </section>
 

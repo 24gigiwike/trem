@@ -1,8 +1,9 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { MotionConfig } from 'motion/react';
 import { AppProvider, useApp } from './context/AppContext';
 import { PublicShell } from './components/PublicShell';
+import { SplashScreen } from './components/SplashScreen';
 import { HomePage } from './pages/public/HomePage';
 import { ExplorePage } from './pages/public/ExplorePage';
 import { PropertyDetailPage } from './pages/public/PropertyDetailPage';
@@ -268,13 +269,27 @@ function AppRoutes() {
   );
 }
 
+function AppShell() {
+  const { appReady } = useApp();
+  const [splashMounted, setSplashMounted] = useState(true);
+
+  return (
+    <>
+      {splashMounted && (
+        <SplashScreen ready={appReady} onComplete={() => setSplashMounted(false)} />
+      )}
+      <BrowserRouter>
+        <AppRoutes />
+      </BrowserRouter>
+    </>
+  );
+}
+
 export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <AppProvider>
-        <BrowserRouter>
-          <AppRoutes />
-        </BrowserRouter>
+        <AppShell />
       </AppProvider>
     </MotionConfig>
   );

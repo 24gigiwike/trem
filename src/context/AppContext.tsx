@@ -22,6 +22,7 @@ interface AppContextValue {
   unreadNotifications: number;
   savedIds: string[];
   ngnPerUsd: number | null;
+  appReady: boolean;
   loadingSession: boolean;
   signInOpen: (input: {
     email: string;
@@ -64,9 +65,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [unreadNotifications, setUnreadNotifications] = useState(initialState.unreadNotifications);
   const [savedIds, setSavedIds] = useState<string[]>(initialState.savedIds);
   const [ngnPerUsd, setNgnPerUsd] = useState<number | null>(() => getConfiguredNgnPerUsd());
+  const [appReady, setAppReady] = useState(false);
 
   useEffect(() => {
     let active = true;
+    const fallbackTimer = window.setTimeout(() => {
+      if (active) setAppReady(true);
+    }, 400);
+
     fetch('/api/public/exchange-rate')
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { ngnPerUsd?: number | null; source?: string } | null) => {
@@ -77,9 +83,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       })
       .catch(() => {
         // Keep central frontend config if API route is offline
+      })
+      .finally(() => {
+        window.clearTimeout(fallbackTimer);
+        if (active) setAppReady(true);
       });
     return () => {
       active = false;
+      window.clearTimeout(fallbackTimer);
     };
   }, []);
 
@@ -211,6 +222,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         unreadNotifications,
         savedIds,
         ngnPerUsd,
+        appReady,
         loadingSession: false,
         signInOpen,
         registerOpen,

@@ -107,7 +107,7 @@ export function AdminConsolePage() {
     const customNote = reviewNotes[vendorId]?.trim();
     const defaultNote =
       decision === 'verified'
-        ? 'Approved by TREM Compliance Desk.'
+        ? 'Approved by TREMP Compliance Desk.'
         : decision === 'under_review'
         ? 'Compliance officer assigned — accreditation screening in progress.'
         : 'Additional corporate or identity documentation required.';

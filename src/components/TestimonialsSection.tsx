@@ -71,7 +71,7 @@ export function TestimonialsSection({
                 Approved Client & Partner Feedback Coming Soon
               </h3>
               <p className="text-xs sm:text-sm text-[#5A6782] mt-1 leading-relaxed max-w-2xl">
-                We only publish verified, approved feedback from buyers, vendors, and partner agencies who have completed transactions or listings on TREM.
+                We only publish verified, approved feedback from buyers, vendors, and partner agencies who have completed transactions or listings on TREMP.
               </p>
             </div>
           </div>

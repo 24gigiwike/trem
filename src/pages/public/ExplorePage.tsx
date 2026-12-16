@@ -501,7 +501,7 @@ export function ExplorePage() {
                 Are you a Property Owner, Developer, or Licensed Realtor?
               </h2>
               <p className="text-xs text-slate-300 mt-1.5 max-w-xl">
-                Enlist your residential, commercial, or land assets directly on TREM and connect with verified buyers and corporate investors across Africa.
+                Enlist your residential, commercial, or land assets directly on TREMP and connect with verified buyers and corporate investors across Africa.
               </p>
             </div>
             <div className="flex flex-wrap gap-3 shrink-0">
