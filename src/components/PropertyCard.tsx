@@ -199,7 +199,7 @@ export function PropertyCard({ property, compact = false }: { property: Property
             {property.vendorVerified && (
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#16A34A] whitespace-nowrap mt-1">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                Title Vetted
+                Verified Agent
               </span>
             )}
           </div>

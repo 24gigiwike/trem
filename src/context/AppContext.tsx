@@ -1,12 +1,20 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import type { SubscriptionRecord, UserAccount, VendorProfile } from '../shared/types';
+import {
+  isCompanyVerificationEligible,
+  isVendorRole,
+  type PublicAccountRole,
+  type SubscriptionRecord,
+  type UserAccount,
+  type VendorProfile,
+} from '../shared/types';
 import { getConfiguredNgnPerUsd, setConfiguredNgnPerUsd } from '../shared/currency';
 
-export type PublicAccountRole = 'seeker' | 'vendor' | 'agency';
+export type { PublicAccountRole };
 
 interface RegisterInput {
   firstName: string;
   lastName: string;
+  fullName?: string;
   email: string;
   phone: string;
   password: string;
@@ -26,9 +34,13 @@ interface AppContextValue {
   ngnPerUsd: number | null;
   appReady: boolean;
   loadingSession: boolean;
-  login: (email: string, password: string) => Promise<UserAccount>;
+  isVendor: boolean;
+  canApplyCompanyVerification: boolean;
+  login: (email: string, password: string, rememberMe?: boolean) => Promise<UserAccount>;
   register: (input: RegisterInput) => Promise<UserAccount>;
   updateProfile: (patch: { firstName: string; lastName: string; phone: string }) => Promise<UserAccount>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  upgradeAccountType: (role: 'estate_agent' | 'developer') => Promise<void>;
   setAdminSession: (token: string, admin: UserAccount) => void;
   logoutAdmin: () => Promise<void>;
   refreshSession: () => Promise<UserAccount | null>;
@@ -39,7 +51,6 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | undefined>(undefined);
 
-// One-time cleanup of legacy local demo session keys so old cached "Tunde/Emeka" portals never reappear
 const LEGACY_LOCAL_KEYS = ['trem_local_session_v1', 'trem_local_profiles_v1', 'trem_local_workspace_v1'];
 
 function purgeLegacyDemoStorage() {
@@ -183,7 +194,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [applyServerContext]);
 
   const login = useCallback(
-    async (email: string, password: string): Promise<UserAccount> => {
+    async (email: string, password: string, rememberMe = false): Promise<UserAccount> => {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         credentials: 'include',
@@ -191,7 +202,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           'Content-Type': 'application/json',
           'X-Requested-With': 'TREMP-Client',
         },
-        body: JSON.stringify({ email: email.trim(), password }),
+        body: JSON.stringify({ email: email.trim(), password, rememberMe }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         token?: string;
@@ -208,7 +219,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setToken(null);
         setAdminUser(null);
       }
-      // Pull full authenticated profile, vendor profile, subscription, notifications, and savedIds from backend
       const meRes = await fetch('/api/auth/me', {
         credentials: 'include',
         headers: {
@@ -239,6 +249,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({
           firstName: input.firstName.trim(),
           lastName: input.lastName.trim(),
+          fullName: input.fullName?.trim() || `${input.firstName.trim()} ${input.lastName.trim()}`,
           email: input.email.trim(),
           phone: input.phone.trim(),
           password: input.password,
@@ -294,6 +305,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [apiFetch]
   );
 
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string): Promise<void> => {
+      await apiFetch('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+    },
+    [apiFetch]
+  );
+
+  const upgradeAccountType = useCallback(
+    async (role: 'estate_agent' | 'developer'): Promise<void> => {
+      await apiFetch('/api/auth/account-type', {
+        method: 'PATCH',
+        body: JSON.stringify({ role }),
+      });
+      await refreshSession();
+    },
+    [apiFetch, refreshSession]
+  );
+
   const logout = useCallback(async () => {
     try {
       await fetch('/api/auth/logout', {
@@ -324,9 +356,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const toggleSaved = useCallback(
     async (propertyId: string): Promise<boolean> => {
-      if (!user) {
-        return false;
-      }
+      if (!user) return false;
       const res = await apiFetch<{ saved: boolean }>(`/api/seeker/saved/${encodeURIComponent(propertyId)}`, {
         method: 'POST',
       });
@@ -351,9 +381,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ngnPerUsd,
         appReady,
         loadingSession,
+        isVendor: isVendorRole(user?.role),
+        canApplyCompanyVerification: isCompanyVerificationEligible(user?.role),
         login,
         register,
         updateProfile,
+        changePassword,
+        upgradeAccountType,
         setAdminSession,
         logoutAdmin,
         refreshSession,

@@ -22,13 +22,15 @@ import {
   verifyWebhookSignature,
 } from './security.ts';
 import {
-  calculatePromotionQuote,
+  calculateBoostQuote,
   calculateSubscriptionQuote,
-  PROMOTION_PACKAGES,
+  getBoostPackageForPlan,
   SUBSCRIPTION_PLANS,
 } from '../shared/commercial.ts';
+import { isVerifiedStatus, normalizeVerificationStatus } from '../shared/verification.ts';
 import { EXCHANGE_RATE_CONFIG, getConfiguredNgnPerUsd } from '../shared/currency.ts';
 import { normalizeFeaturesList } from '../shared/features.ts';
+import type { PlanCode } from '../shared/types.ts';
 
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
 if (!fs.existsSync(UPLOADS_DIR)) {
@@ -40,13 +42,18 @@ if (!fs.existsSync(PRIVATE_KYC_DIR)) {
   fs.mkdirSync(PRIVATE_KYC_DIR, { recursive: true });
 }
 
+type DbUserRole = 'seeker' | 'owner' | 'estate_agent' | 'developer' | 'vendor' | 'agency' | 'admin';
+
+const VENDOR_ROLES: DbUserRole[] = ['owner', 'estate_agent', 'developer', 'vendor', 'agency'];
+const COMPANY_VERIFY_ROLES: DbUserRole[] = ['estate_agent', 'developer', 'agency'];
+
 interface AuthedUser {
   id: string;
   email: string;
   firstName: string;
   lastName: string;
   phone: string;
-  role: 'seeker' | 'vendor' | 'agency' | 'admin';
+  role: DbUserRole;
   status: string;
   emailVerified: boolean;
 }
@@ -177,9 +184,10 @@ function mapPropertyRow(row: Record<string, unknown>) {
     vendorId: String(row.vendor_id),
     vendorName: row.vendor_name ? String(row.vendor_name) : undefined,
     vendorSlug: row.vendor_slug ? String(row.vendor_slug) : undefined,
-    vendorVerified: row.vendor_verification_status === 'verified',
+    vendorEntityType: row.vendor_entity_type ? String(row.vendor_entity_type) : undefined,
+    vendorVerified: isVerifiedStatus(row.vendor_verification_status),
     vendorVerificationStatus: row.vendor_verification_status
-      ? String(row.vendor_verification_status)
+      ? normalizeVerificationStatus(row.vendor_verification_status)
       : undefined,
     vendorRating: row.vendor_rating !== undefined ? Number(row.vendor_rating) : undefined,
     vendorPhone: row.vendor_phone ? String(row.vendor_phone) : undefined,
@@ -231,6 +239,50 @@ function mapPropertyRow(row: Record<string, unknown>) {
   };
 }
 
+function mapVendorRow(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    entityType: String(row.entity_type),
+    businessName: String(row.business_name),
+    slug: String(row.slug),
+    representativeName: String(row.representative_name),
+    representativeRole: String(row.representative_role || ''),
+    businessEmail: String(row.business_email || ''),
+    businessPhone: String(row.business_phone || ''),
+    rcNumber: String(row.rc_number || ''),
+    tinNumber: String(row.tin_number || ''),
+    scumlNumber: String(row.scuml_number || ''),
+    redanNumber: String(row.redan_number || ''),
+    lasreraLicense: String(row.lasrera_license || ''),
+    address: String(row.address || ''),
+    abujaAddress: String(row.abuja_address || ''),
+    city: String(row.city || ''),
+    state: String(row.state || ''),
+    country: String(row.country || 'Nigeria'),
+    bio: String(row.bio || ''),
+    logoUrl: String(row.logo_url || ''),
+    verificationStatus: normalizeVerificationStatus(row.verification_status),
+    verificationNotes: String(row.verification_notes || ''),
+    verificationProvider: String(row.verification_provider || 'manual_review'),
+    verificationReference: String(row.verification_reference || ''),
+    verificationUpdatedAt: String(row.verification_updated_at || ''),
+    identityStatus: String(row.identity_status || 'not_started'),
+    identityNotes: String(row.identity_notes || ''),
+    companyLocked: Boolean(row.company_locked) || isVerifiedStatus(row.verification_status),
+    websiteStatus: String(row.website_status || 'not_requested'),
+    websiteUrl: String(row.website_url || ''),
+    onboardingStep: Number(row.onboarding_step || 1),
+    onboardingCompleted: Boolean(row.onboarding_completed),
+    addressDocType: String(row.address_doc_type || ''),
+    avgResponseTime: String(row.avg_response_time || '< 1 hr'),
+    memberSince: String(row.member_since || String(new Date().getFullYear())),
+    rating: Number(row.rating || 4.8),
+    reviewCount: Number(row.review_count || 0),
+    createdAt: String(row.created_at),
+  };
+}
+
 function getVendorByUserId(userId: string) {
   return db.prepare('SELECT * FROM vendor_profiles WHERE user_id = ?').get(userId) as Record<string, unknown> | undefined;
 }
@@ -239,19 +291,22 @@ function getActiveSubscription(vendorId: string) {
   const row = db
     .prepare(
       `SELECT * FROM subscriptions
-       WHERE vendor_id = ? AND status = 'active' AND expires_at > ?
-       ORDER BY expires_at DESC LIMIT 1`
+       WHERE vendor_id = ? AND status = 'active' AND (expires_at IS NULL OR expires_at = '' OR expires_at > ?)
+       ORDER BY CASE plan_code WHEN 'premium' THEN 3 WHEN 'standard' THEN 2 ELSE 1 END DESC, created_at DESC LIMIT 1`
     )
     .get(vendorId, new Date().toISOString()) as Record<string, unknown> | undefined;
   if (!row) return null;
+  const planCode = (['basic', 'standard', 'premium'].includes(String(row.plan_code))
+    ? String(row.plan_code)
+    : 'basic') as PlanCode;
   return {
     id: String(row.id),
     vendorId: String(row.vendor_id),
-    planCode: String(row.plan_code) as 'standard' | 'premium',
-    billingMonths: Number(row.billing_months) as 1 | 3 | 6 | 12,
+    planCode,
+    billingMonths: Number(row.billing_months) as 0 | 1 | 3 | 6 | 12,
     status: String(row.status),
     startsAt: String(row.starts_at),
-    expiresAt: String(row.expires_at),
+    expiresAt: row.expires_at ? String(row.expires_at) : null,
     autoRenew: Boolean(row.auto_renew),
     createdAt: String(row.created_at),
   };
@@ -276,12 +331,13 @@ export function createApiRouter() {
   // ==========================================
 
   const registerSchema = z.object({
-    firstName: z.string().trim().min(2).max(60),
-    lastName: z.string().trim().min(2).max(60),
+    firstName: z.string().trim().min(2).max(60).optional(),
+    lastName: z.string().trim().min(1).max(60).optional(),
+    fullName: z.string().trim().min(2).max(120).optional(),
     email: z.string().trim().email().max(120),
     phone: z.string().trim().min(7).max(24),
     password: z.string().min(8).max(128),
-    role: z.enum(['seeker', 'vendor', 'agency']), // Public registration NEVER permits 'admin'
+    role: z.enum(['seeker', 'owner', 'estate_agent', 'developer', 'vendor', 'agency']), // Public registration NEVER permits 'admin'
     businessName: z.string().trim().max(120).optional(),
     representativeRole: z.string().trim().max(80).optional(),
     address: z.string().trim().max(200).optional(),
@@ -298,6 +354,14 @@ export function createApiRouter() {
     }
 
     const data = parsed.data;
+    const parts = (data.fullName || '').trim().split(/\s+/).filter(Boolean);
+    const firstName = data.firstName?.trim() || parts[0] || '';
+    const lastName = data.lastName?.trim() || (parts.length > 1 ? parts.slice(1).join(' ') : firstName);
+    if (!firstName || firstName.length < 2) {
+      res.status(400).json({ error: 'Please provide your full name.' });
+      return;
+    }
+
     const normalizedEmail = data.email.toLowerCase();
     const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
     if (existing) {
@@ -313,31 +377,51 @@ export function createApiRouter() {
     db.prepare(
       `INSERT INTO users (id, email, password_hash, first_name, last_name, phone, role, status, email_verified, otp_code_hash, otp_expires_at, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?)`
-    ).run(userId, normalizedEmail, hashPassword(data.password), data.firstName, data.lastName, data.phone, data.role, hashToken(otp), otpExpires, now);
+    ).run(userId, normalizedEmail, hashPassword(data.password), firstName, lastName, data.phone, data.role, hashToken(otp), otpExpires, now);
 
-    if (data.role === 'vendor' || data.role === 'agency') {
-      const bizName = data.businessName?.trim() || `${data.firstName} ${data.lastName}${data.role === 'agency' ? ' Properties Ltd' : ' Holdings'}`;
+    const isVendorAccount = VENDOR_ROLES.includes(data.role);
+    if (isVendorAccount) {
+      const defaultSuffix =
+        data.role === 'estate_agent' || data.role === 'agency'
+          ? ' Realty'
+          : data.role === 'developer'
+            ? ' Developments'
+            : ' Properties';
+      const bizName = data.businessName?.trim() || `${firstName} ${lastName}${defaultSuffix}`;
       const baseSlug = sanitizeSlug(bizName) || userId;
       const slug = `${baseSlug}-${crypto.randomBytes(2).toString('hex')}`;
       const vendorId = `vnd_${crypto.randomUUID().slice(0, 10)}`;
+      const repRole =
+        data.representativeRole ||
+        (data.role === 'estate_agent' || data.role === 'agency'
+          ? 'Estate Agent / Principal Broker'
+          : data.role === 'developer'
+            ? 'Property Developer'
+            : 'Property Owner');
+
       db.prepare(
         `INSERT INTO vendor_profiles (
           id, user_id, entity_type, business_name, slug, representative_name, representative_role,
-          address, city, state, country, bio, verification_status, verification_provider, member_since, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unverified', 'manual_review', ?, ?)`
+          business_email, business_phone,
+          address, city, state, country, bio,
+          verification_status, verification_provider, identity_status, company_locked,
+          website_status, website_url, onboarding_step, onboarding_completed, member_since, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_started', 'manual_review', 'not_started', 0, 'not_requested', '', 1, 0, ?, ?)`
       ).run(
         vendorId,
         userId,
         data.role,
         bizName,
         slug,
-        `${data.firstName} ${data.lastName}`,
-        data.representativeRole || (data.role === 'agency' ? 'Principal Broker / Managing Director' : 'Independent Vendor'),
+        `${firstName} ${lastName}`,
+        repRole,
+        normalizedEmail,
+        data.phone,
         data.address || '',
         data.city || 'Lagos',
         data.state || 'Lagos',
         data.country || 'Nigeria',
-        `${bizName} — Registered TREMP ${data.role === 'agency' ? 'real estate brokerage' : 'independent vendor'}.`,
+        `${bizName} — Registered on TREMP.`,
         String(new Date().getFullYear()),
         now
       );
@@ -356,61 +440,28 @@ export function createApiRouter() {
       userId,
       'Welcome to TREMP',
       data.role === 'seeker'
-        ? 'Your Property Seeker account is ready. Save listings and schedule inspections.'
-        : 'Complete OTP verification, choose a subscription plan, and upload KYC credentials to publish listings.',
+        ? 'Your Property Seeker account is ready. Save listings and send enquiries.'
+        : 'Complete your vendor onboarding, select a package (Basic is free), and start listing properties.',
       data.role === 'seeker' ? '/seeker' : '/vendor/onboarding'
     );
 
     setSessionCookie(req, res, rawToken);
-    const createdVendor = data.role === 'vendor' || data.role === 'agency' ? getVendorByUserId(userId) : undefined;
+    const createdVendor = isVendorAccount ? getVendorByUserId(userId) : undefined;
 
     res.status(201).json({
       token: rawToken,
-      sandboxOtpPreview: otp,
       user: {
         id: userId,
         email: normalizedEmail,
-        firstName: data.firstName,
-        lastName: data.lastName,
+        firstName,
+        lastName,
         phone: data.phone,
         role: data.role,
         status: 'active',
         emailVerified: false,
         createdAt: now,
       },
-      vendorProfile: createdVendor
-        ? {
-            id: String(createdVendor.id),
-            userId: String(createdVendor.user_id),
-            entityType: String(createdVendor.entity_type),
-            businessName: String(createdVendor.business_name),
-            slug: String(createdVendor.slug),
-            representativeName: String(createdVendor.representative_name),
-            representativeRole: String(createdVendor.representative_role),
-            rcNumber: String(createdVendor.rc_number || ''),
-            tinNumber: String(createdVendor.tin_number || ''),
-            scumlNumber: String(createdVendor.scuml_number || ''),
-            redanNumber: String(createdVendor.redan_number || ''),
-            lasreraLicense: String(createdVendor.lasrera_license || ''),
-            address: String(createdVendor.address || ''),
-            abujaAddress: String(createdVendor.abuja_address || ''),
-            city: String(createdVendor.city || ''),
-            state: String(createdVendor.state || ''),
-            country: String(createdVendor.country || 'Nigeria'),
-            bio: String(createdVendor.bio || ''),
-            logoUrl: String(createdVendor.logo_url || ''),
-            verificationStatus: String(createdVendor.verification_status),
-            verificationNotes: String(createdVendor.verification_notes || ''),
-            verificationProvider: String(createdVendor.verification_provider || 'manual_review'),
-            verificationReference: String(createdVendor.verification_reference || ''),
-            verificationUpdatedAt: String(createdVendor.verification_updated_at || ''),
-            avgResponseTime: String(createdVendor.avg_response_time || '< 1 hr'),
-            memberSince: String(createdVendor.member_since || String(new Date().getFullYear())),
-            rating: Number(createdVendor.rating || 4.8),
-            reviewCount: Number(createdVendor.review_count || 0),
-            createdAt: String(createdVendor.created_at),
-          }
-        : null,
+      vendorProfile: createdVendor ? mapVendorRow(createdVendor) : null,
       savedIds: [],
     });
   });
@@ -454,6 +505,7 @@ export function createApiRouter() {
     const schema = z.object({
       email: z.string().trim().email(),
       password: z.string().min(1),
+      rememberMe: z.boolean().optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -469,13 +521,14 @@ export function createApiRouter() {
       return;
     }
     if (row.status === 'suspended') {
-      res.status(403).json({ error: 'Account suspended. Contact TREMP compliance support.' });
+      res.status(403).json({ error: 'Account suspended. Contact TREMP support using the Help & Support form.' });
       return;
     }
 
     const rawToken = generateToken();
     const now = new Date().toISOString();
-    const expires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const ttlDays = parsed.data.rememberMe ? 30 : 1;
+    const expires = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000).toISOString();
     db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(
       hashToken(rawToken),
       String(row.id),
@@ -514,47 +567,125 @@ export function createApiRouter() {
     const schema = z.object({ email: z.string().trim().email() });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Valid email is required.' });
+      res.status(400).json({ error: 'Enter a valid email address.' });
       return;
     }
-    const row = db.prepare('SELECT id FROM users WHERE email = ?').get(parsed.data.email.toLowerCase()) as { id: string } | undefined;
+    const neutralMessage = 'If an account matches that email, a password reset instruction has been prepared.';
+    const row = db.prepare('SELECT id FROM users WHERE email = ?').get(parsed.data.email.toLowerCase()) as
+      | { id: string }
+      | undefined;
     if (!row) {
-      res.json({ sent: true });
+      res.json({ sent: true, message: neutralMessage });
       return;
     }
-    const otp = String(crypto.randomInt(100000, 999999));
-    const expires = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-    db.prepare('UPDATE users SET otp_code_hash = ?, otp_expires_at = ? WHERE id = ?').run(hashToken(otp), expires, row.id);
-    res.json({ sent: true, sandboxOtpPreview: otp });
+    const rawResetToken = crypto.randomBytes(24).toString('hex');
+    const now = new Date().toISOString();
+    const expires = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    db.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').run(row.id);
+    db.prepare(
+      'INSERT INTO password_reset_tokens (token_hash, user_id, expires_at, used_at, created_at) VALUES (?, ?, ?, NULL, ?)'
+    ).run(hashToken(rawResetToken), row.id, expires, now);
+
+    // Outbound email is not connected in this environment; expose reset token only under explicit dev flag
+    const allowDevReset = process.env.NODE_ENV !== 'production' || process.env.ALLOW_DEV_PASSWORD_RESET !== 'false';
+    res.json({
+      sent: true,
+      message: neutralMessage,
+      ...(allowDevReset
+        ? {
+            devMode: true,
+            devResetToken: rawResetToken,
+            expiresAt: expires,
+          }
+        : {}),
+    });
   });
 
   router.post('/auth/reset-password', (req, res) => {
+    const tokenSchema = z.object({
+      token: z.string().trim().min(16).max(160),
+      newPassword: z.string().min(8).max(128),
+    });
+    const parsedToken = tokenSchema.safeParse(req.body);
+    if (parsedToken.success) {
+      const tokenHash = hashToken(parsedToken.data.token);
+      const row = db
+        .prepare('SELECT user_id, expires_at, used_at FROM password_reset_tokens WHERE token_hash = ?')
+        .get(tokenHash) as { user_id: string; expires_at: string; used_at: string | null } | undefined;
+
+      if (!row || row.used_at || new Date(row.expires_at).getTime() < Date.now()) {
+        res.status(400).json({ error: 'Invalid or expired password reset token.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(
+        hashPassword(parsedToken.data.newPassword),
+        row.user_id
+      );
+      db.prepare('UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ?').run(now, tokenHash);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.user_id);
+      createNotification(row.user_id, 'Password Changed', 'Your account password was reset successfully.', '/login');
+      res.json({ reset: true });
+      return;
+    }
+
+    res.status(400).json({ error: 'Valid reset token and new password (minimum 8 characters) are required.' });
+  });
+
+  router.post('/auth/change-password', requireAuth, (req: AuthedRequest, res) => {
     const schema = z.object({
-      email: z.string().trim().email(),
-      otp: z.string().trim().length(6),
+      currentPassword: z.string().min(1),
       newPassword: z.string().min(8).max(128),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Email, 6-digit code, and new password (min 8 chars) are required.' });
+      res.status(400).json({ error: 'Current password and new password (minimum 8 characters) are required.' });
       return;
     }
-    const row = db
-      .prepare('SELECT id, otp_code_hash, otp_expires_at FROM users WHERE email = ?')
-      .get(parsed.data.email.toLowerCase()) as { id: string; otp_code_hash: string; otp_expires_at: string } | undefined;
-
-    if (!row || !row.otp_code_hash || hashToken(parsed.data.otp) !== row.otp_code_hash || new Date(row.otp_expires_at).getTime() < Date.now()) {
-      res.status(400).json({ error: 'Invalid or expired reset code.' });
+    const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user!.id) as
+      | { password_hash: string }
+      | undefined;
+    if (!row || !verifyPassword(parsed.data.currentPassword, row.password_hash)) {
+      res.status(400).json({ error: 'Your current password is incorrect.' });
       return;
     }
-
-    db.prepare('UPDATE users SET password_hash = ?, otp_code_hash = ?, otp_expires_at = ? WHERE id = ?').run(
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(
       hashPassword(parsed.data.newPassword),
-      '',
-      '',
-      row.id
+      req.user!.id
     );
-    res.json({ reset: true });
+    createNotification(
+      req.user!.id,
+      'Password Updated',
+      'Your TREMP account password was updated successfully.',
+      '/account/profile'
+    );
+    res.json({ updated: true });
+  });
+
+  router.patch('/auth/account-type', requireAuth, (req: AuthedRequest, res) => {
+    const schema = z.object({
+      role: z.enum(['estate_agent', 'developer']),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Choose Estate Agent or Developer.' });
+      return;
+    }
+    if (req.user!.role !== 'owner' && req.user!.role !== 'vendor') {
+      res.status(403).json({ error: 'Only Owner accounts can switch directly to Estate Agent or Developer.' });
+      return;
+    }
+    const nextRole = parsed.data.role;
+    db.prepare('UPDATE users SET role = ? WHERE id = ?').run(nextRole, req.user!.id);
+    db.prepare('UPDATE vendor_profiles SET entity_type = ? WHERE user_id = ?').run(nextRole, req.user!.id);
+    createNotification(
+      req.user!.id,
+      'Account Type Updated',
+      `Your account is now set to ${nextRole === 'estate_agent' ? 'Estate Agent' : 'Developer'}. You can now apply for company verification.`,
+      '/vendor/verification'
+    );
+    res.json({ updated: true, role: nextRole });
   });
 
   // Admin status & first-run claim / passcode authentication
@@ -686,39 +817,7 @@ export function createApiRouter() {
 
     res.json({
       user,
-      vendorProfile: vendorRow
-        ? {
-            id: String(vendorRow.id),
-            userId: String(vendorRow.user_id),
-            entityType: String(vendorRow.entity_type),
-            businessName: String(vendorRow.business_name),
-            slug: String(vendorRow.slug),
-            representativeName: String(vendorRow.representative_name),
-            representativeRole: String(vendorRow.representative_role),
-            rcNumber: String(vendorRow.rc_number || ''),
-            tinNumber: String(vendorRow.tin_number || ''),
-            scumlNumber: String(vendorRow.scuml_number || ''),
-            redanNumber: String(vendorRow.redan_number || ''),
-            lasreraLicense: String(vendorRow.lasrera_license || ''),
-            address: String(vendorRow.address || ''),
-            abujaAddress: String(vendorRow.abuja_address || ''),
-            city: String(vendorRow.city || ''),
-            state: String(vendorRow.state || ''),
-            country: String(vendorRow.country || 'Nigeria'),
-            bio: String(vendorRow.bio || ''),
-            logoUrl: String(vendorRow.logo_url || ''),
-            verificationStatus: String(vendorRow.verification_status),
-            verificationNotes: String(vendorRow.verification_notes || ''),
-            verificationProvider: String(vendorRow.verification_provider || 'manual_review'),
-            verificationReference: String(vendorRow.verification_reference || ''),
-            verificationUpdatedAt: String(vendorRow.verification_updated_at || ''),
-            avgResponseTime: String(vendorRow.avg_response_time || '< 1 hr'),
-            memberSince: String(vendorRow.member_since || '2025'),
-            rating: Number(vendorRow.rating || 4.8),
-            reviewCount: Number(vendorRow.review_count || 0),
-            createdAt: String(vendorRow.created_at),
-          }
-        : null,
+      vendorProfile: vendorRow ? mapVendorRow(vendorRow) : null,
       subscription,
       unreadNotifications: unreadRow.count,
       savedIds: savedRows.map((s) => String(s.property_id)),
@@ -821,7 +920,7 @@ export function createApiRouter() {
       params.push(maxPrice);
     }
     if (verifiedOnly) {
-      where.push("v.verification_status = 'verified'");
+      where.push("v.verification_status IN ('verified', 'approved')");
     }
 
     const whereSql = where.join(' AND ');
@@ -842,7 +941,7 @@ export function createApiRouter() {
     const offset = (page - 1) * limit;
     const rows = db
       .prepare(
-        `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug,
+        `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug, v.entity_type as vendor_entity_type,
                 v.verification_status as vendor_verification_status, v.rating as vendor_rating,
                 u.phone as vendor_phone
          FROM properties p
@@ -908,9 +1007,11 @@ export function createApiRouter() {
     const row = db
       .prepare(
         `SELECT p.*, v.user_id as vendor_user_id, v.business_name as vendor_name, v.slug as vendor_slug,
+                v.entity_type as vendor_entity_type,
                 v.verification_status as vendor_verification_status, v.rating as vendor_rating,
                 v.rc_number as vendor_rc, v.member_since as vendor_member_since,
                 v.avg_response_time as vendor_response_time, v.logo_url as vendor_logo,
+                v.website_status as vendor_website_status, v.website_url as vendor_website_url,
                 u.phone as vendor_phone
          FROM properties p
          JOIN vendor_profiles v ON v.id = p.vendor_id
@@ -940,7 +1041,7 @@ export function createApiRouter() {
 
     const similarRows = db
       .prepare(
-        `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug,
+        `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug, v.entity_type as vendor_entity_type,
                 v.verification_status as vendor_verification_status, v.rating as vendor_rating,
                 u.phone as vendor_phone
          FROM properties p
@@ -960,13 +1061,17 @@ export function createApiRouter() {
       property: mapPropertyRow(row),
       vendor: {
         id: String(row.vendor_id),
+        entityType: String(row.vendor_entity_type || ''),
         businessName: String(row.vendor_name),
         slug: String(row.vendor_slug),
-        verified: row.vendor_verification_status === 'verified',
+        verified: isVerifiedStatus(row.vendor_verification_status),
+        verificationStatus: normalizeVerificationStatus(row.vendor_verification_status),
         rcNumber: String(row.vendor_rc || ''),
         memberSince: String(row.vendor_member_since || '2021'),
         avgResponseTime: String(row.vendor_response_time || '< 1 hr'),
         logoUrl: String(row.vendor_logo || ''),
+        websiteStatus: String(row.vendor_website_status || 'not_requested'),
+        websiteUrl: row.vendor_website_status === 'provisioned' ? String(row.vendor_website_url || '') : '',
         phone: String(row.vendor_phone || ''),
         activeListings: listingCount.count,
       },
@@ -981,7 +1086,7 @@ export function createApiRouter() {
                 (SELECT COUNT(*) FROM properties p WHERE p.vendor_id = v.id AND p.status = 'published') as active_listings
          FROM vendor_profiles v
          JOIN users u ON u.id = v.user_id
-         ORDER BY v.verification_status = 'verified' DESC, v.rating DESC`
+         ORDER BY v.verification_status IN ('verified', 'approved') DESC, v.rating DESC`
       )
       .all() as Record<string, unknown>[];
 
@@ -995,8 +1100,10 @@ export function createApiRouter() {
         state: String(r.state || ''),
         country: String(r.country || 'Nigeria'),
         rcNumber: String(r.rc_number || ''),
-        verificationStatus: String(r.verification_status),
+        verificationStatus: normalizeVerificationStatus(r.verification_status),
         logoUrl: String(r.logo_url || ''),
+        websiteStatus: String(r.website_status || 'not_requested'),
+        websiteUrl: r.website_status === 'provisioned' ? String(r.website_url || '') : '',
         rating: Number(r.rating),
         reviewCount: Number(r.review_count),
         activeListings: Number(r.active_listings || 0),
@@ -1021,7 +1128,7 @@ export function createApiRouter() {
 
     const properties = db
       .prepare(
-        `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug,
+        `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug, v.entity_type as vendor_entity_type,
                 v.verification_status as vendor_verification_status, v.rating as vendor_rating,
                 u.phone as vendor_phone
          FROM properties p
@@ -1055,13 +1162,15 @@ export function createApiRouter() {
         country: String(vendor.country || 'Nigeria'),
         bio: String(vendor.bio || ''),
         logoUrl: String(vendor.logo_url || ''),
-        verificationStatus: String(vendor.verification_status),
+        verificationStatus: normalizeVerificationStatus(vendor.verification_status),
+        websiteStatus: String(vendor.website_status || 'not_requested'),
+        websiteUrl: vendor.website_status === 'provisioned' ? String(vendor.website_url || '') : '',
         avgResponseTime: String(vendor.avg_response_time || '< 1 hr'),
         memberSince: String(vendor.member_since || '2021'),
         rating: Number(vendor.rating || 4.8),
         reviewCount: Number(vendor.review_count || 0),
-        phone: String(vendor.phone || ''),
-        email: String(vendor.email || ''),
+        phone: String(vendor.business_phone || vendor.phone || ''),
+        email: String(vendor.business_email || vendor.email || ''),
       },
       team: team.map((t) => ({
         id: String(t.id),
@@ -1243,7 +1352,7 @@ export function createApiRouter() {
   // VENDOR & AGENCY WORKSPACE + 9-STEP WIZARD
   // ==========================================
 
-  router.get('/vendor/overview', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.get('/vendor/overview', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -1270,46 +1379,27 @@ export function createApiRouter() {
       .all(vendorId) as Record<string, unknown>[];
 
     const activePromos = db
-      .prepare("SELECT COUNT(*) as count FROM property_promotions WHERE vendor_id = ? AND status = 'active' AND expires_at > ?")
+      .prepare(
+        "SELECT COUNT(DISTINCT property_id) as count FROM property_promotions WHERE vendor_id = ? AND status = 'active' AND (expires_at IS NULL OR expires_at = '' OR expires_at > ?)"
+      )
       .get(vendorId, new Date().toISOString()) as { count: number };
 
     const totalViews = props.reduce((sum, p) => sum + Number(p.views_count || 0), 0);
     const totalValueNgn = props.filter((p) => p.status === 'published').reduce((sum, p) => sum + Number(p.price_ngn || 0), 0);
     const totalLeads = db.prepare('SELECT COUNT(*) as count FROM enquiries WHERE vendor_id = ?').get(vendorId) as { count: number };
 
+    const activePlan = subscription ? SUBSCRIPTION_PLANS[subscription.planCode] : SUBSCRIPTION_PLANS.basic;
+
     res.json({
-      vendor: {
-        id: String(vendor.id),
-        userId: String(vendor.user_id),
-        entityType: String(vendor.entity_type),
-        businessName: String(vendor.business_name),
-        slug: String(vendor.slug),
-        representativeName: String(vendor.representative_name),
-        representativeRole: String(vendor.representative_role),
-        rcNumber: String(vendor.rc_number || ''),
-        tinNumber: String(vendor.tin_number || ''),
-        scumlNumber: String(vendor.scuml_number || ''),
-        redanNumber: String(vendor.redan_number || ''),
-        lasreraLicense: String(vendor.lasrera_license || ''),
-        address: String(vendor.address || ''),
-        abujaAddress: String(vendor.abuja_address || ''),
-        city: String(vendor.city || ''),
-        state: String(vendor.state || ''),
-        country: String(vendor.country || 'Nigeria'),
-        bio: String(vendor.bio || ''),
-        logoUrl: String(vendor.logo_url || ''),
-        verificationStatus: String(vendor.verification_status),
-        verificationNotes: String(vendor.verification_notes || ''),
-        verificationProvider: String(vendor.verification_provider || 'manual_review'),
-        verificationReference: String(vendor.verification_reference || ''),
-        verificationUpdatedAt: String(vendor.verification_updated_at || ''),
-        avgResponseTime: String(vendor.avg_response_time || '< 1 hr'),
-        memberSince: String(vendor.member_since || '2025'),
-        rating: Number(vendor.rating || 4.8),
-        reviewCount: Number(vendor.review_count || 0),
-        createdAt: String(vendor.created_at),
-      },
+      vendor: mapVendorRow(vendor),
       subscription,
+      allowances: {
+        planCode: subscription?.planCode || null,
+        maxListings: subscription ? activePlan.maxListings : 0,
+        usedListings: props.filter((p) => p.status === 'published' || p.status === 'pending_review').length,
+        maxBoostedListings: subscription ? activePlan.maxBoostedListings : 0,
+        usedBoostedListings: activePromos.count,
+      },
       stats: {
         totalInventory: props.length,
         publishedCount: props.filter((p) => p.status === 'published').length,
@@ -1343,7 +1433,7 @@ export function createApiRouter() {
     });
   });
 
-  router.get('/vendor/properties', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.get('/vendor/properties', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -1351,7 +1441,8 @@ export function createApiRouter() {
     }
     const rows = db
       .prepare(
-        `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug, v.verification_status as vendor_verification_status,
+        `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug, v.entity_type as vendor_entity_type,
+                v.verification_status as vendor_verification_status,
                 (SELECT COUNT(*) FROM enquiries e WHERE e.property_id = p.id) as inquiries_count
          FROM properties p
          JOIN vendor_profiles v ON v.id = p.vendor_id
@@ -1363,7 +1454,7 @@ export function createApiRouter() {
     res.json({ properties: rows.map(mapPropertyRow) });
   });
 
-  router.get('/vendor/properties/:id', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.get('/vendor/properties/:id', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -1456,7 +1547,7 @@ export function createApiRouter() {
     return Math.min(100, score);
   }
 
-  router.post('/vendor/properties', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.post('/vendor/properties', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -1475,11 +1566,9 @@ export function createApiRouter() {
 
     if (data.submitForReview) {
       if (!sub) {
-        res.status(403).json({ error: 'An active Standard or Premium subscription is required before submitting listings for publication.' });
-        return;
-      }
-      if (vendor.verification_status !== 'verified') {
-        res.status(403).json({ error: 'Your KYC / CAC verification must be approved before submitting properties for publication. Saved as draft instead.' });
+        res.status(403).json({
+          error: 'Activate the free Founding Vendor (Basic) plan or upgrade to Standard / Premium before submitting listings.',
+        });
         return;
       }
       const plan = SUBSCRIPTION_PLANS[sub.planCode];
@@ -1488,7 +1577,9 @@ export function createApiRouter() {
           .prepare("SELECT COUNT(*) as count FROM properties WHERE vendor_id = ? AND status IN ('published', 'pending_review')")
           .get(vendorId) as { count: number };
         if (activeCount.count >= plan.maxListings) {
-          res.status(403).json({ error: `Standard plan allows up to ${plan.maxListings} active listings. Upgrade to Premium for unlimited listings.` });
+          res.status(403).json({
+            error: `Your ${plan.shortName} plan allows up to ${plan.maxListings} active listings. Save as draft or upgrade your plan to publish more.`,
+          });
           return;
         }
       }
@@ -1565,7 +1656,7 @@ export function createApiRouter() {
     res.status(201).json({ property: mapPropertyRow(created) });
   });
 
-  router.patch('/vendor/properties/:id', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.patch('/vendor/properties/:id', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -1587,15 +1678,25 @@ export function createApiRouter() {
     const now = new Date().toISOString();
 
     let nextStatus = String(existing.status);
-    if (d.submitForReview) {
+    if (d.submitForReview && existing.status !== 'published' && existing.status !== 'pending_review') {
       const sub = getActiveSubscription(String(vendor.id));
       if (!sub) {
-        res.status(403).json({ error: 'An active subscription is required to submit listings for review.' });
+        res.status(403).json({
+          error: 'Activate the free Founding Vendor (Basic) plan or upgrade to Standard / Premium to submit listings.',
+        });
         return;
       }
-      if (vendor.verification_status !== 'verified') {
-        res.status(403).json({ error: 'KYC verification must be approved before publishing properties.' });
-        return;
+      const plan = SUBSCRIPTION_PLANS[sub.planCode];
+      if (plan.maxListings !== null) {
+        const activeCount = db
+          .prepare("SELECT COUNT(*) as count FROM properties WHERE vendor_id = ? AND status IN ('published', 'pending_review')")
+          .get(String(vendor.id)) as { count: number };
+        if (activeCount.count >= plan.maxListings) {
+          res.status(403).json({
+            error: `Your ${plan.shortName} plan allows up to ${plan.maxListings} active listings. Upgrade to publish more.`,
+          });
+          return;
+        }
       }
       nextStatus = 'pending_review';
     }
@@ -1691,7 +1792,7 @@ export function createApiRouter() {
     res.json({ property: mapPropertyRow(updated) });
   });
 
-  router.post('/vendor/properties/bulk', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.post('/vendor/properties/bulk', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -1717,7 +1818,7 @@ export function createApiRouter() {
     res.json({ affected, status: nextStatus });
   });
 
-  router.delete('/vendor/properties/:id', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.delete('/vendor/properties/:id', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -1731,7 +1832,7 @@ export function createApiRouter() {
     res.json({ deleted: true });
   });
 
-  router.get('/vendor/enquiries', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.get('/vendor/enquiries', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -1770,7 +1871,7 @@ export function createApiRouter() {
     });
   });
 
-  router.patch('/vendor/enquiries/:id', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.patch('/vendor/enquiries/:id', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -1792,7 +1893,7 @@ export function createApiRouter() {
     res.json({ updated: true, status: parsed.data.status });
   });
 
-  router.get('/vendor/kyc', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.get('/vendor/kyc', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -1803,11 +1904,19 @@ export function createApiRouter() {
       .all(String(vendor.id)) as Record<string, unknown>[];
 
     res.json({
-      verificationStatus: String(vendor.verification_status),
+      vendor: mapVendorRow(vendor),
+      eligibleForCompanyVerification: COMPANY_VERIFY_ROLES.includes(req.user!.role),
+      verificationStatus: normalizeVerificationStatus(vendor.verification_status),
       verificationNotes: String(vendor.verification_notes || ''),
       verificationProvider: String(vendor.verification_provider || 'manual_review'),
       verificationReference: String(vendor.verification_reference || ''),
       verificationUpdatedAt: String(vendor.verification_updated_at || ''),
+      identityStatus: String(vendor.identity_status || 'not_started'),
+      identityNotes: String(vendor.identity_notes || ''),
+      companyLocked: Boolean(vendor.company_locked) || isVerifiedStatus(vendor.verification_status),
+      websiteStatus: String(vendor.website_status || 'not_requested'),
+      websiteUrl: vendor.website_status === 'provisioned' ? String(vendor.website_url || '') : '',
+      addressDocType: String(vendor.address_doc_type || ''),
       rcNumber: String(vendor.rc_number || ''),
       tinNumber: String(vendor.tin_number || ''),
       scumlNumber: String(vendor.scuml_number || ''),
@@ -1825,7 +1934,144 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/vendor/kyc', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  // Identity verification prerequisite submission (manual review only — never auto-approves)
+  router.post('/vendor/verification/identity', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
+    const vendor = getVendorByUserId(req.user!.id);
+    if (!vendor) {
+      res.status(404).json({ error: 'Vendor profile not found.' });
+      return;
+    }
+    const idDoc = db
+      .prepare("SELECT id FROM kyc_documents WHERE vendor_id = ? AND doc_type = 'representative_id' LIMIT 1")
+      .get(String(vendor.id)) as { id: string } | undefined;
+    if (!idDoc) {
+      res.status(400).json({ error: 'Upload a valid color scan of your identity document first.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    db.prepare(
+      `UPDATE vendor_profiles
+       SET identity_status = CASE WHEN identity_status = 'approved' THEN 'approved' ELSE 'submitted' END,
+           identity_notes = CASE WHEN identity_status = 'approved' THEN identity_notes ELSE 'Identity document submitted and awaiting manual review.' END,
+           verification_updated_at = ?
+       WHERE id = ?`
+    ).run(now, String(vendor.id));
+
+    createNotification(
+      req.user!.id,
+      'Identity Verification Submitted',
+      'Your identity document has been submitted for manual review. You may now complete the company verification form.',
+      '/vendor/verification'
+    );
+    res.json({ submitted: true, identityStatus: vendor.identity_status === 'approved' ? 'approved' : 'submitted' });
+  });
+
+  // Full Verified Agent Program application (Estate Agent & Developer accounts only)
+  router.post('/vendor/verification/application', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
+    const vendor = getVendorByUserId(req.user!.id);
+    if (!vendor) {
+      res.status(404).json({ error: 'Vendor profile not found.' });
+      return;
+    }
+    if (!COMPANY_VERIFY_ROLES.includes(req.user!.role)) {
+      res.status(403).json({
+        error:
+          'Verified Agent company verification is only available for Estate Agent and Developer accounts. Switch your account type in My Profile first.',
+      });
+      return;
+    }
+    const idStatus = String(vendor.identity_status || 'not_started');
+    if (idStatus === 'not_started' || idStatus === 'rejected') {
+      res.status(400).json({
+        error: 'Identity verification must be submitted first before applying for company verification.',
+      });
+      return;
+    }
+    const businessName = String(vendor.business_name || '').trim();
+    const businessAddress = String(vendor.address || '').trim();
+    if (businessName.length < 3 || businessAddress.length < 8) {
+      res.status(400).json({
+        error:
+          'Complete your business profile first with your registered company name and full business address (including house, suite, or shop number and street name).',
+      });
+      return;
+    }
+
+    const schema = z.object({
+      rcNumber: z.string().trim().min(2).max(60).optional(),
+      addressDocType: z.enum([
+        'utility_bill',
+        'bank_statement',
+        'tax_document',
+        'land_use_charge',
+        'tenancy_agreement',
+        'bank_reference',
+      ]),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Select a valid Proof of Business Address document type.' });
+      return;
+    }
+
+    const vendorId = String(vendor.id);
+    const regDoc = db
+      .prepare("SELECT id FROM kyc_documents WHERE vendor_id = ? AND doc_type IN ('company_reg', 'cac_cert') ORDER BY created_at DESC LIMIT 1")
+      .get(vendorId) as { id: string } | undefined;
+    const addrDoc = db
+      .prepare("SELECT id FROM kyc_documents WHERE vendor_id = ? AND doc_type = 'proof_of_address' ORDER BY created_at DESC LIMIT 1")
+      .get(vendorId) as { id: string } | undefined;
+
+    if (!regDoc || !addrDoc) {
+      res.status(400).json({
+        error: 'Upload both a color-scanned Company Registration document and a Proof of Business Address document before submitting.',
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const appId = `vapp_${crypto.randomUUID().slice(0, 10)}`;
+    db.prepare(
+      `INSERT INTO verification_applications (
+        id, vendor_id, account_type, identity_confirmed, profile_confirmed,
+        reg_doc_id, address_doc_type, address_doc_id, status, reviewer_note,
+        submitted_at, created_at, updated_at
+      ) VALUES (?, ?, ?, 1, 1, ?, ?, ?, 'submitted', '', ?, ?, ?)
+      ON CONFLICT(vendor_id) DO UPDATE SET
+        account_type = excluded.account_type,
+        identity_confirmed = 1,
+        profile_confirmed = 1,
+        reg_doc_id = excluded.reg_doc_id,
+        address_doc_type = excluded.address_doc_type,
+        address_doc_id = excluded.address_doc_id,
+        status = 'submitted',
+        submitted_at = excluded.submitted_at,
+        updated_at = excluded.updated_at`
+    ).run(appId, vendorId, req.user!.role, regDoc.id, parsed.data.addressDocType, addrDoc.id, now, now, now);
+
+    db.prepare(
+      `UPDATE vendor_profiles
+       SET rc_number = COALESCE(NULLIF(?, ''), rc_number),
+           address_doc_type = ?,
+           verification_status = 'submitted',
+           verification_notes = 'Your company verification application has been submitted and is pending manual review by the TREMP verification team.',
+           verification_provider = 'manual_review',
+           verification_updated_at = ?
+       WHERE id = ?`
+    ).run(parsed.data.rcNumber || '', parsed.data.addressDocType, now, vendorId);
+
+    createNotification(
+      req.user!.id,
+      'Verification Application Submitted',
+      'Your Verified Agent application is queued for manual review. Verification never completes automatically.',
+      '/vendor/verification'
+    );
+    writeAuditLog(req.user!.id, req.user!.role, 'VERIFICATION_SUBMITTED', 'vendor_profile', vendorId, `addressDocType=${parsed.data.addressDocType}`);
+
+    res.json({ submitted: true, verificationStatus: 'submitted' });
+  });
+
+  router.post('/vendor/kyc', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -1838,7 +2084,7 @@ export function createApiRouter() {
       documents: z
         .array(
           z.object({
-            docType: z.enum(['representative_id', 'cac_cert', 'cac_form_1_1', 'scuml_cert', 'other']),
+            docType: z.enum(['representative_id', 'company_reg', 'proof_of_address', 'cac_cert', 'cac_form_1_1', 'scuml_cert', 'other']),
             docLabel: z.string().trim().min(2).max(120),
             fileName: z.string().trim().min(2).max(160),
             fileUrl: z.string().trim().min(1).max(300),
@@ -1849,7 +2095,7 @@ export function createApiRouter() {
 
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid KYC submission.' });
+      res.status(400).json({ error: 'Invalid verification submission.' });
       return;
     }
 
@@ -1862,9 +2108,9 @@ export function createApiRouter() {
        SET rc_number = COALESCE(NULLIF(?, ''), rc_number),
            tin_number = COALESCE(NULLIF(?, ''), tin_number),
            scuml_number = COALESCE(NULLIF(?, ''), scuml_number),
-           verification_status = 'pending',
-           verification_notes = 'KYC documents submitted and awaiting compliance review.',
-           verification_provider = COALESCE(NULLIF(verification_provider, ''), 'manual_review'),
+           verification_status = 'submitted',
+           verification_notes = 'Verification documents submitted and awaiting manual review.',
+           verification_provider = 'manual_review',
            verification_updated_at = ?
        WHERE id = ?`
     ).run(d.rcNumber || '', d.tinNumber || '', d.scumlNumber || '', now, vendorId);
@@ -1877,18 +2123,18 @@ export function createApiRouter() {
       insertDoc.run(`kyc_${crypto.randomUUID().slice(0, 10)}`, vendorId, doc.docType, doc.docLabel, doc.fileName, doc.fileUrl, now);
     }
 
-    res.json({ submitted: true, verificationStatus: 'pending' });
+    res.json({ submitted: true, verificationStatus: 'submitted' });
   });
 
   // Private KYC upload (stored outside public /uploads)
-  router.post('/vendor/kyc/upload', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.post('/vendor/kyc/upload', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
     const schema = z.object({
-      docType: z.enum(['representative_id', 'cac_cert', 'cac_form_1_1', 'scuml_cert', 'other']),
+      docType: z.enum(['representative_id', 'company_reg', 'proof_of_address', 'cac_cert', 'cac_form_1_1', 'scuml_cert', 'other']),
       docLabel: z.string().trim().min(2).max(120),
       fileName: z.string().trim().min(1).max(140),
       mimeType: z.enum(['image/png', 'image/jpeg', 'application/pdf']),
@@ -1977,7 +2223,7 @@ export function createApiRouter() {
     fs.createReadStream(filePath).pipe(res);
   });
 
-  router.patch('/vendor/profile', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.patch('/vendor/profile', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -1987,13 +2233,18 @@ export function createApiRouter() {
       businessName: z.string().trim().min(2).max(120).optional(),
       representativeName: z.string().trim().min(2).max(100).optional(),
       representativeRole: z.string().trim().max(80).optional(),
-      address: z.string().trim().max(200).optional(),
+      businessEmail: z.string().trim().max(120).optional(),
+      businessPhone: z.string().trim().max(40).optional(),
+      address: z.string().trim().max(240).optional(),
       abujaAddress: z.string().trim().max(200).optional(),
       city: z.string().trim().max(80).optional(),
       state: z.string().trim().max(80).optional(),
       country: z.string().trim().max(80).optional(),
       bio: z.string().trim().max(2000).optional(),
       logoUrl: z.string().trim().max(300).optional(),
+      onboardingStep: z.number().int().min(1).max(7).optional(),
+      onboardingCompleted: z.boolean().optional(),
+      websiteStatus: z.enum(['not_requested', 'pending_provisioning']).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -2001,23 +2252,45 @@ export function createApiRouter() {
       return;
     }
     const d = parsed.data;
+
+    // Post-verification company name & address lock
+    const isLocked = Boolean(vendor.company_locked) || isVerifiedStatus(vendor.verification_status);
+    if (isLocked) {
+      const nameChanged = d.businessName !== undefined && d.businessName !== String(vendor.business_name);
+      const addrChanged = d.address !== undefined && d.address !== String(vendor.address);
+      if (nameChanged || addrChanged) {
+        res.status(403).json({
+          error:
+            'Your verified company name and business address are locked. Submit an in-app Help & Support request for authorized updates.',
+        });
+        return;
+      }
+    }
+
     db.prepare(
       `UPDATE vendor_profiles SET
         business_name = COALESCE(?, business_name),
         representative_name = COALESCE(?, representative_name),
         representative_role = COALESCE(?, representative_role),
+        business_email = COALESCE(?, business_email),
+        business_phone = COALESCE(?, business_phone),
         address = COALESCE(?, address),
         abuja_address = COALESCE(?, abuja_address),
         city = COALESCE(?, city),
         state = COALESCE(?, state),
         country = COALESCE(?, country),
         bio = COALESCE(?, bio),
-        logo_url = COALESCE(?, logo_url)
+        logo_url = COALESCE(?, logo_url),
+        onboarding_step = COALESCE(?, onboarding_step),
+        onboarding_completed = COALESCE(?, onboarding_completed),
+        website_status = CASE WHEN website_status = 'provisioned' THEN website_status ELSE COALESCE(?, website_status) END
        WHERE id = ?`
     ).run(
       d.businessName ?? null,
       d.representativeName ?? null,
       d.representativeRole ?? null,
+      d.businessEmail ?? null,
+      d.businessPhone ?? null,
       d.address ?? null,
       d.abujaAddress ?? null,
       d.city ?? null,
@@ -2025,12 +2298,16 @@ export function createApiRouter() {
       d.country ?? null,
       d.bio ?? null,
       d.logoUrl ?? null,
+      d.onboardingStep ?? null,
+      d.onboardingCompleted !== undefined ? (d.onboardingCompleted ? 1 : 0) : null,
+      d.websiteStatus ?? null,
       String(vendor.id)
     );
-    res.json({ updated: true });
+    const updated = getVendorByUserId(req.user!.id);
+    res.json({ updated: true, vendorProfile: updated ? mapVendorRow(updated) : null });
   });
 
-  router.get('/vendor/team', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.get('/vendor/team', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -2052,7 +2329,7 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/vendor/team', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.post('/vendor/team', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -2089,7 +2366,7 @@ export function createApiRouter() {
     res.status(201).json({ id });
   });
 
-  router.delete('/vendor/team/:memberId', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.delete('/vendor/team/:memberId', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -2148,7 +2425,7 @@ export function createApiRouter() {
   // SUBSCRIPTIONS, PROMOTIONS & SIGNED WEBHOOKS
   // ==========================================
 
-  router.get('/billing/overview', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  router.get('/billing/overview', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -2156,8 +2433,10 @@ export function createApiRouter() {
     }
     const vendorId = String(vendor.id);
     const subscription = getActiveSubscription(vendorId);
+    const effectivePlan = subscription ? SUBSCRIPTION_PLANS[subscription.planCode] : SUBSCRIPTION_PLANS.basic;
+
     const orders = db
-      .prepare('SELECT * FROM payment_orders WHERE vendor_id = ? ORDER BY created_at DESC LIMIT 20')
+      .prepare('SELECT * FROM payment_orders WHERE vendor_id = ? ORDER BY created_at DESC LIMIT 30')
       .all(vendorId) as Record<string, unknown>[];
     const promotions = db
       .prepare(
@@ -2165,12 +2444,32 @@ export function createApiRouter() {
          FROM property_promotions pp
          JOIN properties p ON p.id = pp.property_id
          WHERE pp.vendor_id = ?
-         ORDER BY pp.created_at DESC LIMIT 20`
+         ORDER BY pp.created_at DESC LIMIT 50`
       )
       .all(vendorId) as Record<string, unknown>[];
 
+    const usedListings = (
+      db
+        .prepare("SELECT COUNT(*) as c FROM properties WHERE vendor_id = ? AND status IN ('published', 'pending_review')")
+        .get(vendorId) as { c: number }
+    ).c;
+    const usedBoostedListings = (
+      db
+        .prepare(
+          "SELECT COUNT(DISTINCT property_id) as c FROM property_promotions WHERE vendor_id = ? AND status = 'active' AND (expires_at IS NULL OR expires_at = '' OR expires_at > ?)"
+        )
+        .get(vendorId, new Date().toISOString()) as { c: number }
+    ).c;
+
     res.json({
       subscription,
+      usage: {
+        planCode: subscription?.planCode || null,
+        maxListings: subscription ? effectivePlan.maxListings : 0,
+        usedListings,
+        maxBoostedListings: subscription ? effectivePlan.maxBoostedListings : 0,
+        usedBoostedListings,
+      },
       orders: orders.map((o) => ({
         id: String(o.id),
         reference: String(o.reference),
@@ -2193,7 +2492,7 @@ export function createApiRouter() {
         packageCode: String(pm.package_code),
         status: String(pm.status),
         startsAt: String(pm.starts_at),
-        expiresAt: String(pm.expires_at),
+        expiresAt: pm.expires_at ? String(pm.expires_at) : null,
         viewsGenerated: Number(pm.views_generated),
         leadsGenerated: Number(pm.leads_generated),
         createdAt: String(pm.created_at),
@@ -2201,7 +2500,114 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/billing/orders', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  // Activate free Founding Vendor Program (Basic) — zero payment required
+  router.post('/billing/activate-free-basic', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
+    const vendor = getVendorByUserId(req.user!.id);
+    if (!vendor) {
+      res.status(404).json({ error: 'Vendor profile not found.' });
+      return;
+    }
+    const vendorId = String(vendor.id);
+    const existing = getActiveSubscription(vendorId);
+    if (existing && (existing.planCode === 'standard' || existing.planCode === 'premium')) {
+      res.status(400).json({ error: `You already have an active ${SUBSCRIPTION_PLANS[existing.planCode].shortName} subscription.` });
+      return;
+    }
+    if (existing && existing.planCode === 'basic') {
+      res.json({ activated: true, subscription: existing, alreadyActive: true });
+      return;
+    }
+    const subId = `sub_${crypto.randomUUID().slice(0, 10)}`;
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO subscriptions (id, vendor_id, plan_code, billing_months, status, starts_at, expires_at, auto_renew, created_at)
+       VALUES (?, ?, 'basic', 0, 'active', ?, NULL, 0, ?)`
+    ).run(subId, vendorId, now, now);
+
+    createNotification(
+      req.user!.id,
+      'Founding Vendor (Basic) Activated',
+      'Your free Basic package is now active (up to 3 property listings and 2 boosted listings).',
+      '/vendor/subscription'
+    );
+    writeAuditLog(req.user!.id, req.user!.role, 'FREE_BASIC_ACTIVATED', 'subscription', subId, 'Founding Vendor Basic activated');
+
+    res.status(201).json({
+      activated: true,
+      subscription: {
+        id: subId,
+        vendorId,
+        planCode: 'basic',
+        billingMonths: 0,
+        status: 'active',
+        startsAt: now,
+        expiresAt: null,
+        autoRenew: false,
+        createdAt: now,
+      },
+    });
+  });
+
+  function activateOrderEntitlement(order: Record<string, unknown>, now: string): void {
+    const orderType = String(order.order_type);
+    const targetId = String(order.target_id);
+    const orderId = String(order.id);
+    const userId = String(order.user_id);
+    const ref = String(order.reference);
+
+    if (orderType === 'subscription') {
+      // Mark previous active subscriptions for this vendor as cancelled/superseded cleanly
+      const subRow = db.prepare('SELECT vendor_id, plan_code FROM subscriptions WHERE id = ?').get(targetId) as
+        | { vendor_id: string; plan_code: string }
+        | undefined;
+      if (subRow) {
+        db.prepare("UPDATE subscriptions SET status = 'cancelled' WHERE vendor_id = ? AND status = 'active' AND id != ?").run(
+          subRow.vendor_id,
+          targetId
+        );
+      }
+      db.prepare("UPDATE subscriptions SET status = 'active' WHERE id = ?").run(targetId);
+      createNotification(
+        userId,
+        'Subscription Activated',
+        `Order ${ref} confirmed. Your TREMP ${subRow ? SUBSCRIPTION_PLANS[subRow.plan_code as PlanCode]?.shortName || '' : ''} subscription is now active.`,
+        '/vendor/subscription'
+      );
+    } else if (orderType === 'boost') {
+      const batchItems = db
+        .prepare('SELECT promotion_id, property_id FROM boost_batch_items WHERE order_id = ?')
+        .all(orderId) as Array<{ promotion_id: string; property_id: string }>;
+      for (const item of batchItems) {
+        db.prepare("UPDATE property_promotions SET status = 'active', starts_at = ? WHERE id = ?").run(now, item.promotion_id);
+        db.prepare('UPDATE properties SET is_promoted = 1, promotion_tier = ? WHERE id = ?').run(targetId, item.property_id);
+      }
+      createNotification(
+        userId,
+        'Listing Boost Activated',
+        `Order ${ref} confirmed. ${batchItems.length} selected listing(s) are now boosted.`,
+        '/vendor/promotions'
+      );
+    } else if (orderType === 'promotion') {
+      db.prepare("UPDATE property_promotions SET status = 'active' WHERE id = ?").run(targetId);
+      const promoRow = db.prepare('SELECT property_id, package_code FROM property_promotions WHERE id = ?').get(targetId) as
+        | { property_id: string; package_code: string }
+        | undefined;
+      if (promoRow) {
+        db.prepare('UPDATE properties SET is_promoted = 1, promotion_tier = ? WHERE id = ?').run(
+          promoRow.package_code,
+          promoRow.property_id
+        );
+      }
+      createNotification(
+        userId,
+        'Listing Boost Activated',
+        `Boost package activated for order ${ref}.`,
+        '/vendor/promotions'
+      );
+    }
+  }
+
+  router.post('/billing/orders', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -2212,15 +2618,15 @@ export function createApiRouter() {
       z.object({
         orderType: z.literal('subscription'),
         planCode: z.enum(['standard', 'premium']),
-        billingMonths: z.union([z.literal(1), z.literal(3), z.literal(6), z.literal(12)]),
-        paymentMethod: z.enum(['card', 'bank_transfer']),
+        billingMonths: z.union([z.literal(1), z.literal(3), z.literal(6), z.literal(12)]).default(1),
+        paymentMethod: z.enum(['card', 'bank_transfer', 'test_sandbox']).default('test_sandbox'),
         idempotencyKey: z.string().trim().min(6).max(120),
       }),
       z.object({
-        orderType: z.literal('promotion'),
-        propertyId: z.string().trim().min(1),
-        packageCode: z.enum(['promo_1w', 'promo_2w', 'promo_1m']),
-        paymentMethod: z.enum(['card', 'bank_transfer']),
+        orderType: z.literal('boost'),
+        packageCode: z.enum(['boost_2', 'boost_3', 'boost_5', 'boost_10', 'boost_20']),
+        propertyIds: z.array(z.string().trim().min(1)).min(1).max(20),
+        paymentMethod: z.enum(['card', 'bank_transfer', 'test_sandbox']).default('test_sandbox'),
         idempotencyKey: z.string().trim().min(6).max(120),
       }),
     ]);
@@ -2234,7 +2640,6 @@ export function createApiRouter() {
     const data = parsed.data;
     const vendorId = String(vendor.id);
 
-    // Check idempotency key so retries return existing order
     const existingOrder = db
       .prepare('SELECT * FROM payment_orders WHERE idempotency_key = ?')
       .get(data.idempotencyKey) as Record<string, unknown> | undefined;
@@ -2253,38 +2658,24 @@ export function createApiRouter() {
 
     const now = new Date().toISOString();
     const orderId = `ord_${crypto.randomUUID().slice(0, 10)}`;
-    const reference = `TRM-PAY-${crypto.randomInt(100000, 999999)}`;
+    const reference = `TRMP-${crypto.randomInt(100000, 999999)}`;
 
     if (data.orderType === 'subscription') {
       const quote = calculateSubscriptionQuote(data.planCode, data.billingMonths);
       const subId = `sub_${crypto.randomUUID().slice(0, 10)}`;
-      const exp = new Date(Date.now() + data.billingMonths * 30 * 24 * 60 * 60 * 1000).toISOString();
+      const exp = new Date(Date.now() + quote.months * 30 * 24 * 60 * 60 * 1000).toISOString();
 
       db.prepare(
         `INSERT INTO subscriptions (id, vendor_id, plan_code, billing_months, status, starts_at, expires_at, auto_renew, created_at)
-         VALUES (?, ?, ?, ?, 'pending_payment', ?, ?, 1, ?)`
-      ).run(subId, vendorId, data.planCode, data.billingMonths, now, exp, now);
+         VALUES (?, ?, ?, ?, 'pending_payment', ?, ?, 0, ?)`
+      ).run(subId, vendorId, data.planCode, quote.months, now, exp, now);
 
       db.prepare(
         `INSERT INTO payment_orders (
           id, reference, user_id, vendor_id, order_type, target_id, payment_method,
           subtotal_ngn, discount_ngn, vat_ngn, total_ngn, total_usd, status, idempotency_key, created_at
-        ) VALUES (?, ?, ?, ?, 'subscription', ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
-      ).run(
-        orderId,
-        reference,
-        req.user!.id,
-        vendorId,
-        subId,
-        data.paymentMethod,
-        quote.grossNgn,
-        quote.discountNgn,
-        quote.vatNgn,
-        quote.totalNgn,
-        quote.netUsd,
-        data.idempotencyKey,
-        now
-      );
+        ) VALUES (?, ?, ?, ?, 'subscription', ?, ?, ?, 0, 0, ?, 0, 'pending', ?, ?)`
+      ).run(orderId, reference, req.user!.id, vendorId, subId, data.paymentMethod, quote.grossNgn, quote.totalNgn, data.idempotencyKey, now);
 
       res.status(201).json({
         order: {
@@ -2294,69 +2685,129 @@ export function createApiRouter() {
           targetId: subId,
           status: 'pending',
           subtotalNgn: quote.grossNgn,
-          discountNgn: quote.discountNgn,
-          vatNgn: quote.vatNgn,
+          discountNgn: 0,
+          vatNgn: 0,
           totalNgn: quote.totalNgn,
+          testMode: true,
         },
       });
       return;
     }
 
-    // Promotion order
-    const prop = db.prepare('SELECT id, vendor_id FROM properties WHERE id = ?').get(data.propertyId) as
-      | { id: string; vendor_id: string }
-      | undefined;
-    if (!prop || prop.vendor_id !== vendorId) {
-      res.status(403).json({ error: 'Property not found or not owned by your account.' });
+    // Boost batch order — strict server-side package eligibility & limit enforcement
+    const activeSub = getActiveSubscription(vendorId);
+    if (!activeSub) {
+      res.status(403).json({
+        error: 'Activate a subscription package (Basic Free, Standard, or Premium) before boosting listings.',
+      });
+      return;
+    }
+    const plan = SUBSCRIPTION_PLANS[activeSub.planCode];
+    const pkg = getBoostPackageForPlan(activeSub.planCode, data.packageCode);
+    if (!pkg) {
+      res.status(403).json({
+        error: `Boost package ${data.packageCode} is not available on your ${plan.shortName} plan.`,
+      });
       return;
     }
 
-    const quote = calculatePromotionQuote(data.packageCode);
-    const promoId = `pmo_${crypto.randomUUID().slice(0, 10)}`;
-    const exp = new Date(Date.now() + quote.pkg.durationDays * 24 * 60 * 60 * 1000).toISOString();
+    const uniqueIds = Array.from(new Set(data.propertyIds));
+    if (uniqueIds.length !== pkg.listingCount) {
+      res.status(400).json({
+        error: `Select exactly ${pkg.listingCount} eligible listing(s) for the ${pkg.name} package.`,
+      });
+      return;
+    }
 
-    db.prepare(
-      `INSERT INTO property_promotions (id, property_id, vendor_id, package_code, status, starts_at, expires_at, created_at)
-       VALUES (?, ?, ?, ?, 'pending_payment', ?, ?, ?)`
-    ).run(promoId, prop.id, vendorId, data.packageCode, now, exp, now);
+    // Verify ownership of every selected property
+    const verifyProp = db.prepare('SELECT id, vendor_id, status FROM properties WHERE id = ?');
+    for (const pid of uniqueIds) {
+      const pRow = verifyProp.get(pid) as { id: string; vendor_id: string; status: string } | undefined;
+      if (!pRow || pRow.vendor_id !== vendorId) {
+        res.status(403).json({ error: 'One or more selected listings do not belong to your account.' });
+        return;
+      }
+      if (pRow.status === 'rejected' || pRow.status === 'suspended' || pRow.status === 'sold') {
+        res.status(400).json({ error: 'Rejected, suspended, or sold listings are not eligible for boosting.' });
+        return;
+      }
+    }
 
-    db.prepare(
-      `INSERT INTO payment_orders (
-        id, reference, user_id, vendor_id, order_type, target_id, payment_method,
-        subtotal_ngn, discount_ngn, vat_ngn, total_ngn, total_usd, status, idempotency_key, created_at
-      ) VALUES (?, ?, ?, ?, 'promotion', ?, ?, ?, 0, ?, ?, ?, 'pending', ?, ?)`
-    ).run(
-      orderId,
-      reference,
-      req.user!.id,
-      vendorId,
-      promoId,
-      data.paymentMethod,
-      quote.netNgn,
-      quote.vatNgn,
-      quote.totalNgn,
-      quote.netUsd,
-      data.idempotencyKey,
-      now
-    );
+    // Enforce plan max boosted listings limit
+    const activeBoostRows = db
+      .prepare(
+        "SELECT DISTINCT property_id FROM property_promotions WHERE vendor_id = ? AND status = 'active' AND (expires_at IS NULL OR expires_at = '' OR expires_at > ?)"
+      )
+      .all(vendorId, now) as Array<{ property_id: string }>;
+    const alreadyBoostedSet = new Set(activeBoostRows.map((r) => r.property_id));
+    const newlyBoostedCount = uniqueIds.filter((id) => !alreadyBoostedSet.has(id)).length;
+    if (alreadyBoostedSet.size + newlyBoostedCount > plan.maxBoostedListings) {
+      res.status(403).json({
+        error: `Your ${plan.shortName} plan allows up to ${plan.maxBoostedListings} boosted listings simultaneously (currently ${alreadyBoostedSet.size}).`,
+      });
+      return;
+    }
+
+    const quote = calculateBoostQuote(activeSub.planCode, data.packageCode)!;
+
+    db.exec('BEGIN');
+    try {
+      db.prepare(
+        `INSERT INTO payment_orders (
+          id, reference, user_id, vendor_id, order_type, target_id, payment_method,
+          subtotal_ngn, discount_ngn, vat_ngn, total_ngn, total_usd, status, idempotency_key, created_at
+        ) VALUES (?, ?, ?, ?, 'boost', ?, ?, ?, 0, 0, ?, 0, 'pending', ?, ?)`
+      ).run(
+        orderId,
+        reference,
+        req.user!.id,
+        vendorId,
+        pkg.code,
+        data.paymentMethod,
+        quote.netNgn,
+        quote.totalNgn,
+        data.idempotencyKey,
+        now
+      );
+
+      const insertPromo = db.prepare(
+        `INSERT INTO property_promotions (id, property_id, vendor_id, package_code, status, starts_at, expires_at, created_at)
+         VALUES (?, ?, ?, ?, 'awaiting_payment', ?, NULL, ?)`
+      );
+      const insertBatchItem = db.prepare(
+        `INSERT INTO boost_batch_items (id, order_id, promotion_id, property_id, vendor_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      );
+      for (const pid of uniqueIds) {
+        const promoId = `pmo_${crypto.randomUUID().slice(0, 10)}`;
+        insertPromo.run(promoId, pid, vendorId, pkg.code, now, now);
+        insertBatchItem.run(`bbi_${crypto.randomUUID().slice(0, 10)}`, orderId, promoId, pid, vendorId, now);
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
 
     res.status(201).json({
       order: {
         id: orderId,
         reference,
-        orderType: 'promotion',
-        targetId: promoId,
+        orderType: 'boost',
+        targetId: pkg.code,
+        propertyIds: uniqueIds,
         status: 'pending',
         subtotalNgn: quote.netNgn,
         discountNgn: 0,
-        vatNgn: quote.vatNgn,
+        vatNgn: 0,
         totalNgn: quote.totalNgn,
+        testMode: true,
       },
     });
   });
 
-  // Sandbox Gateway Trigger (authenticates vendor owner, signs webhook payload server-side, and executes webhook handler)
-  router.post('/billing/sandbox-confirm/:reference', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+  // Clearly labeled Test / Sandbox Checkout Confirmation (server-verified signed webhook execution)
+  router.post('/billing/sandbox-confirm/:reference', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
     const vendor = getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
@@ -2380,10 +2831,10 @@ export function createApiRouter() {
     const rawPayload = JSON.stringify(webhookPayloadObj);
     const signature = signWebhookPayload(rawPayload);
     const result = processVerifiedWebhook(rawPayload, signature);
-    res.json(result);
+    res.json({ ...result, testMode: true });
   });
 
-  // Public Signed Webhook Receiver (for external Paystack/Flutterwave signed callbacks)
+  // Public Signed Webhook Receiver (for external payment gateway signed callbacks)
   router.post('/billing/webhook', (req: AuthedRequest, res) => {
     const rawPayload = req.rawBody || JSON.stringify(req.body);
     const sigHeader = req.headers['x-trem-signature'] as string | undefined;
@@ -2407,7 +2858,6 @@ export function createApiRouter() {
       return { verified: false, error: 'Signature verification failed' };
     }
 
-    // Idempotency guard for duplicate webhook deliveries
     const existingEvent = db.prepare('SELECT id FROM payment_events WHERE event_id = ?').get(payload.eventId);
     if (existingEvent) {
       return { verified: true, duplicateIgnored: true, reference: payload.reference };
@@ -2427,39 +2877,86 @@ export function createApiRouter() {
     ).run(`pevt_${crypto.randomUUID().slice(0, 10)}`, payload.reference, payload.eventId, payload.eventType, rawPayload, now);
 
     if (payload.eventType === 'charge.verified' && Number(payload.amountNgn) === Number(order.total_ngn)) {
-      db.prepare("UPDATE payment_orders SET status = 'verified', verified_at = ? WHERE id = ?").run(now, String(order.id));
-
-      if (order.order_type === 'subscription') {
-        db.prepare("UPDATE subscriptions SET status = 'active' WHERE id = ?").run(String(order.target_id));
-        createNotification(
-          String(order.user_id),
-          'Subscription Activated',
-          `Payment ${payload.reference} verified. Your TREMP vendor subscription is now active.`,
-          '/vendor/billing'
-        );
-      } else if (order.order_type === 'promotion') {
-        db.prepare("UPDATE property_promotions SET status = 'active' WHERE id = ?").run(String(order.target_id));
-        const promoRow = db.prepare('SELECT property_id, package_code FROM property_promotions WHERE id = ?').get(String(order.target_id)) as
-          | { property_id: string; package_code: string }
-          | undefined;
-        if (promoRow) {
-          db.prepare('UPDATE properties SET is_promoted = 1, promotion_tier = ? WHERE id = ?').run(
-            promoRow.package_code,
-            promoRow.property_id
-          );
-        }
-        createNotification(
-          String(order.user_id),
-          'Property Promotion Live',
-          `Promotion package activated for order ${payload.reference}.`,
-          '/vendor/promote'
-        );
-      }
+      db.prepare("UPDATE payment_orders SET status = 'successful', verified_at = ? WHERE id = ?").run(now, String(order.id));
+      activateOrderEntitlement(order, now);
       return { verified: true, activated: true, reference: payload.reference };
     }
 
     return { verified: true, activated: false, reference: payload.reference };
   }
+
+  // ==========================================
+  // IN-APP HELP & SUPPORT ENQUIRIES
+  // ==========================================
+
+  router.post('/support/enquiries', (req: AuthedRequest, res) => {
+    const authed = resolveUser(req);
+    const schema = z.object({
+      fullName: z.string().trim().min(2).max(120),
+      email: z.string().trim().email().max(120),
+      phone: z.string().trim().max(30).optional(),
+      category: z
+        .enum(['general', 'verification', 'bank_reference', 'billing', 'company_update', 'technical'])
+        .default('general'),
+      subject: z.string().trim().min(3).max(160),
+      message: z.string().trim().min(10).max(3000),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Complete all required support enquiry fields.' });
+      return;
+    }
+    const id = `sup_${crypto.randomUUID().slice(0, 10)}`;
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO support_enquiries (
+        id, user_id, full_name, email, phone, category, subject, message, status, admin_note, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', '', ?, ?)`
+    ).run(
+      id,
+      authed?.id || null,
+      parsed.data.fullName,
+      parsed.data.email.toLowerCase(),
+      parsed.data.phone || '',
+      parsed.data.category,
+      parsed.data.subject,
+      parsed.data.message,
+      now,
+      now
+    );
+
+    if (authed) {
+      createNotification(
+        authed.id,
+        'Support Request Received',
+        `Your request "${parsed.data.subject}" has been logged with TREMP Support.`,
+        '/vendor/support'
+      );
+    }
+    res.status(201).json({ id, status: 'open', createdAt: now });
+  });
+
+  router.get('/support/my-enquiries', requireAuth, (req: AuthedRequest, res) => {
+    const rows = db
+      .prepare('SELECT * FROM support_enquiries WHERE user_id = ? OR LOWER(email) = ? ORDER BY created_at DESC LIMIT 30')
+      .all(req.user!.id, req.user!.email.toLowerCase()) as Record<string, unknown>[];
+    res.json({
+      enquiries: rows.map((r) => ({
+        id: String(r.id),
+        userId: r.user_id ? String(r.user_id) : null,
+        fullName: String(r.full_name),
+        email: String(r.email),
+        phone: String(r.phone || ''),
+        category: String(r.category),
+        subject: String(r.subject),
+        message: String(r.message),
+        status: String(r.status),
+        adminNote: String(r.admin_note || ''),
+        createdAt: String(r.created_at),
+        updatedAt: String(r.updated_at),
+      })),
+    });
+  });
 
   // ==========================================
   // NOTIFICATIONS
@@ -2500,13 +2997,14 @@ export function createApiRouter() {
     const usersCount = (db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number }).c;
     const vendorsPending = (
       db
-        .prepare("SELECT COUNT(*) as c FROM vendor_profiles WHERE verification_status IN ('pending', 'under_review')")
+        .prepare("SELECT COUNT(*) as c FROM vendor_profiles WHERE verification_status IN ('pending', 'submitted', 'under_review', 'additional_info_required')")
         .get() as { c: number }
     ).c;
     const listingsPending = (db.prepare("SELECT COUNT(*) as c FROM properties WHERE status = 'pending_review'").get() as { c: number }).c;
     const listingsPublished = (db.prepare("SELECT COUNT(*) as c FROM properties WHERE status = 'published'").get() as { c: number }).c;
-    const revenueNgn = (db.prepare("SELECT COALESCE(SUM(total_ngn), 0) as s FROM payment_orders WHERE status = 'verified'").get() as { s: number }).s;
+    const revenueNgn = (db.prepare("SELECT COALESCE(SUM(total_ngn), 0) as s FROM payment_orders WHERE status IN ('verified', 'successful')").get() as { s: number }).s;
     const enquiriesCount = (db.prepare('SELECT COUNT(*) as c FROM enquiries').get() as { c: number }).c;
+    const openSupportCount = (db.prepare("SELECT COUNT(*) as c FROM support_enquiries WHERE status != 'resolved'").get() as { c: number }).c;
 
     res.json({
       metrics: {
@@ -2516,6 +3014,7 @@ export function createApiRouter() {
         listingsPublished,
         revenueNgn,
         enquiriesCount,
+        openSupportCount,
       },
     });
   });
@@ -2562,11 +3061,14 @@ export function createApiRouter() {
          FROM vendor_profiles v
          JOIN users u ON u.id = v.user_id
          ORDER BY CASE v.verification_status
-                    WHEN 'pending' THEN 0
-                    WHEN 'under_review' THEN 1
-                    WHEN 'unverified' THEN 2
-                    WHEN 'rejected' THEN 3
-                    ELSE 4
+                    WHEN 'submitted' THEN 0
+                    WHEN 'pending' THEN 1
+                    WHEN 'under_review' THEN 2
+                    WHEN 'additional_info_required' THEN 3
+                    WHEN 'not_started' THEN 4
+                    WHEN 'unverified' THEN 5
+                    WHEN 'rejected' THEN 6
+                    ELSE 7
                   END ASC,
                   v.created_at DESC`
       )
@@ -2576,22 +3078,9 @@ export function createApiRouter() {
 
     res.json({
       vendors: vendors.map((v) => ({
-        id: String(v.id),
-        userId: String(v.user_id),
-        entityType: String(v.entity_type),
-        businessName: String(v.business_name),
-        representativeName: String(v.representative_name),
+        ...mapVendorRow(v),
         email: String(v.email),
         phone: String(v.phone),
-        country: String(v.country || 'Nigeria'),
-        rcNumber: String(v.rc_number || ''),
-        tinNumber: String(v.tin_number || ''),
-        scumlNumber: String(v.scuml_number || ''),
-        verificationStatus: String(v.verification_status),
-        verificationNotes: String(v.verification_notes || ''),
-        verificationProvider: String(v.verification_provider || 'manual_review'),
-        verificationReference: String(v.verification_reference || ''),
-        verificationUpdatedAt: String(v.verification_updated_at || ''),
         documents: docs
           .filter((d) => String(d.vendor_id) === String(v.id))
           .map((d) => ({
@@ -2601,21 +3090,20 @@ export function createApiRouter() {
             fileName: String(d.file_name),
             fileUrl: String(d.file_url),
             status: String(d.status),
+            reviewerNote: String(d.reviewer_note || ''),
           })),
       })),
     });
   });
 
-  router.post('/admin/vendors/:vendorId/verify', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+  router.post('/admin/vendors/:vendorId/identity', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
     const schema = z.object({
-      decision: z.enum(['under_review', 'verified', 'rejected']),
+      decision: z.enum(['under_review', 'approved', 'rejected']),
       notes: z.string().trim().max(400).default(''),
-      provider: z.string().trim().max(80).optional(),
-      reference: z.string().trim().max(120).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid verification decision.' });
+      res.status(400).json({ error: 'Invalid identity decision.' });
       return;
     }
     const vendor = db.prepare('SELECT id, user_id, business_name FROM vendor_profiles WHERE id = ?').get(req.params.vendorId) as
@@ -2625,14 +3113,57 @@ export function createApiRouter() {
       res.status(404).json({ error: 'Vendor not found.' });
       return;
     }
+    const now = new Date().toISOString();
+    db.prepare('UPDATE vendor_profiles SET identity_status = ?, identity_notes = ?, verification_updated_at = ? WHERE id = ?').run(
+      parsed.data.decision,
+      parsed.data.notes,
+      now,
+      vendor.id
+    );
+    createNotification(
+      vendor.user_id,
+      `Identity Verification ${parsed.data.decision === 'approved' ? 'Approved' : 'Update'}`,
+      parsed.data.notes || `Your identity verification status is now ${parsed.data.decision.replace('_', ' ')}.`,
+      '/vendor/verification'
+    );
+    writeAuditLog(req.user!.id, 'admin', `IDENTITY_${parsed.data.decision.toUpperCase()}`, 'vendor_profile', vendor.id, parsed.data.notes);
+    res.json({ updated: true, identityStatus: parsed.data.decision });
+  });
 
+  router.post('/admin/vendors/:vendorId/verify', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+    const schema = z.object({
+      decision: z.enum(['under_review', 'additional_info_required', 'approved', 'verified', 'rejected']),
+      notes: z.string().trim().max(500).default(''),
+      provider: z.string().trim().max(80).optional(),
+      reference: z.string().trim().max(120).optional(),
+      websiteStatus: z.enum(['not_requested', 'pending_provisioning', 'provisioned']).optional(),
+      websiteUrl: z.string().trim().max(260).optional(),
+      overrideBusinessName: z.string().trim().min(2).max(120).optional(),
+      overrideAddress: z.string().trim().min(4).max(240).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid verification decision.' });
+      return;
+    }
+    const vendor = db.prepare('SELECT id, user_id, business_name, website_status FROM vendor_profiles WHERE id = ?').get(req.params.vendorId) as
+      | { id: string; user_id: string; business_name: string; website_status: string }
+      | undefined;
+    if (!vendor) {
+      res.status(404).json({ error: 'Vendor not found.' });
+      return;
+    }
+
+    const normalizedDecision = parsed.data.decision === 'verified' ? 'approved' : parsed.data.decision;
     const now = new Date().toISOString();
     const docStatus =
-      parsed.data.decision === 'verified'
-        ? 'approved'
-        : parsed.data.decision === 'rejected'
-          ? 'rejected'
-          : 'pending';
+      normalizedDecision === 'approved' ? 'approved' : normalizedDecision === 'rejected' ? 'rejected' : 'pending';
+    const nextWebsiteStatus =
+      parsed.data.websiteStatus ??
+      (normalizedDecision === 'approved' && vendor.website_status === 'not_requested'
+        ? 'pending_provisioning'
+        : vendor.website_status);
+    const shouldLock = normalizedDecision === 'approved' ? 1 : null;
 
     db.prepare(
       `UPDATE vendor_profiles
@@ -2640,54 +3171,217 @@ export function createApiRouter() {
            verification_notes = ?,
            verification_provider = COALESCE(?, verification_provider),
            verification_reference = COALESCE(?, verification_reference),
-           verification_updated_at = ?
+           verification_updated_at = ?,
+           company_locked = COALESCE(?, company_locked),
+           website_status = ?,
+           website_url = COALESCE(?, website_url),
+           business_name = COALESCE(?, business_name),
+           address = COALESCE(?, address)
        WHERE id = ?`
     ).run(
-      parsed.data.decision,
+      normalizedDecision,
       parsed.data.notes,
       parsed.data.provider ?? null,
       parsed.data.reference ?? null,
       now,
+      shouldLock,
+      nextWebsiteStatus,
+      parsed.data.websiteUrl ?? null,
+      parsed.data.overrideBusinessName ?? null,
+      parsed.data.overrideAddress ?? null,
       vendor.id
     );
+
     db.prepare('UPDATE kyc_documents SET status = ?, reviewer_note = ? WHERE vendor_id = ?').run(
       docStatus,
       parsed.data.notes,
       vendor.id
     );
+    db.prepare('UPDATE verification_applications SET status = ?, reviewer_note = ?, reviewed_at = ?, updated_at = ? WHERE vendor_id = ?').run(
+      normalizedDecision,
+      parsed.data.notes,
+      now,
+      now,
+      vendor.id
+    );
 
     const notifTitle =
-      parsed.data.decision === 'verified'
-        ? 'Vendor Verification Approved'
-        : parsed.data.decision === 'under_review'
-          ? 'KYC Verification Under Review'
-          : 'Verification Update Required';
+      normalizedDecision === 'approved'
+        ? 'Verified Agent Badge Approved'
+        : normalizedDecision === 'additional_info_required'
+          ? 'Additional Verification Information Required'
+          : normalizedDecision === 'under_review'
+            ? 'Verification Under Manual Review'
+            : 'Verification Update Required';
 
     createNotification(
       vendor.user_id,
       notifTitle,
-      parsed.data.notes || `Your verification status for ${vendor.business_name} is now ${parsed.data.decision.replace('_', ' ')}.`,
-      '/vendor/kyc'
+      parsed.data.notes || `Your verification status for ${vendor.business_name} is now ${normalizedDecision.replace(/_/g, ' ')}.`,
+      '/vendor/verification'
     );
     writeAuditLog(
       req.user!.id,
       'admin',
-      `VENDOR_${parsed.data.decision.toUpperCase()}`,
+      `VENDOR_${normalizedDecision.toUpperCase()}`,
       'vendor_profile',
       vendor.id,
       parsed.data.notes
     );
     res.json({
       updated: true,
-      verificationStatus: parsed.data.decision,
+      verificationStatus: normalizedDecision,
+      websiteStatus: nextWebsiteStatus,
       verificationUpdatedAt: now,
     });
+  });
+
+  router.post('/admin/vendors/:vendorId/subscription', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+    const schema = z.object({
+      planCode: z.enum(['basic', 'standard', 'premium']),
+      status: z.enum(['active', 'cancelled', 'expired']).default('active'),
+      months: z.number().int().min(0).max(24).default(1),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid subscription update.' });
+      return;
+    }
+    const vendor = db.prepare('SELECT id, user_id FROM vendor_profiles WHERE id = ?').get(req.params.vendorId) as
+      | { id: string; user_id: string }
+      | undefined;
+    if (!vendor) {
+      res.status(404).json({ error: 'Vendor not found.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const exp =
+      parsed.data.planCode === 'basic'
+        ? null
+        : new Date(Date.now() + Math.max(1, parsed.data.months) * 30 * 24 * 60 * 60 * 1000).toISOString();
+    const billingMonths = parsed.data.planCode === 'basic' ? 0 : ([1, 3, 6, 12].includes(parsed.data.months) ? parsed.data.months : 1);
+    db.prepare("UPDATE subscriptions SET status = 'cancelled' WHERE vendor_id = ? AND status = 'active'").run(vendor.id);
+    const subId = `sub_${crypto.randomUUID().slice(0, 10)}`;
+    db.prepare(
+      `INSERT INTO subscriptions (id, vendor_id, plan_code, billing_months, status, starts_at, expires_at, auto_renew, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
+    ).run(subId, vendor.id, parsed.data.planCode, billingMonths, parsed.data.status, now, exp, now);
+
+    writeAuditLog(req.user!.id, 'admin', 'ADMIN_SET_SUBSCRIPTION', 'vendor_profile', vendor.id, `${parsed.data.planCode}:${parsed.data.status}`);
+    res.json({ updated: true, subscriptionId: subId });
+  });
+
+  router.post('/admin/payments/:orderId/status', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+    const schema = z.object({ status: z.enum(['successful', 'failed', 'cancelled', 'refunded']) });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid payment status.' });
+      return;
+    }
+    const order = db.prepare('SELECT * FROM payment_orders WHERE id = ?').get(req.params.orderId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!order) {
+      res.status(404).json({ error: 'Payment order not found.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    db.prepare('UPDATE payment_orders SET status = ?, verified_at = ? WHERE id = ?').run(
+      parsed.data.status,
+      parsed.data.status === 'successful' ? now : order.verified_at ? String(order.verified_at) : null,
+      String(order.id)
+    );
+    if (parsed.data.status === 'successful') {
+      activateOrderEntitlement(order, now);
+    }
+    writeAuditLog(req.user!.id, 'admin', `PAYMENT_${parsed.data.status.toUpperCase()}`, 'payment_order', String(order.id), String(order.reference));
+    res.json({ updated: true, status: parsed.data.status });
+  });
+
+  router.post('/admin/properties/:propertyId/boost', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+    const schema = z.object({ active: z.boolean() });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid boost toggle.' });
+      return;
+    }
+    const prop = db.prepare('SELECT id, vendor_id FROM properties WHERE id = ?').get(req.params.propertyId) as
+      | { id: string; vendor_id: string }
+      | undefined;
+    if (!prop) {
+      res.status(404).json({ error: 'Property not found.' });
+      return;
+    }
+    db.prepare('UPDATE properties SET is_promoted = ?, promotion_tier = ? WHERE id = ?').run(
+      parsed.data.active ? 1 : 0,
+      parsed.data.active ? 'admin_boost' : null,
+      prop.id
+    );
+    if (!parsed.data.active) {
+      db.prepare("UPDATE property_promotions SET status = 'expired' WHERE property_id = ? AND status = 'active'").run(prop.id);
+    }
+    writeAuditLog(req.user!.id, 'admin', parsed.data.active ? 'BOOST_ACTIVATED' : 'BOOST_DEACTIVATED', 'property', prop.id, '');
+    res.json({ updated: true, active: parsed.data.active });
+  });
+
+  router.get('/admin/support', requireAuth, requireRoles('admin'), (_req, res) => {
+    const rows = db.prepare('SELECT * FROM support_enquiries ORDER BY status = \'resolved\' ASC, created_at DESC LIMIT 60').all() as Record<string, unknown>[];
+    res.json({
+      enquiries: rows.map((r) => ({
+        id: String(r.id),
+        userId: r.user_id ? String(r.user_id) : null,
+        fullName: String(r.full_name),
+        email: String(r.email),
+        phone: String(r.phone || ''),
+        category: String(r.category),
+        subject: String(r.subject),
+        message: String(r.message),
+        status: String(r.status),
+        adminNote: String(r.admin_note || ''),
+        createdAt: String(r.created_at),
+        updatedAt: String(r.updated_at),
+      })),
+    });
+  });
+
+  router.patch('/admin/support/:id', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+    const schema = z.object({
+      status: z.enum(['open', 'in_progress', 'resolved']),
+      adminNote: z.string().trim().max(1000).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid support ticket update.' });
+      return;
+    }
+    const existing = db.prepare('SELECT * FROM support_enquiries WHERE id = ?').get(req.params.id) as Record<string, unknown> | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Support enquiry not found.' });
+      return;
+    }
+    db.prepare('UPDATE support_enquiries SET status = ?, admin_note = COALESCE(?, admin_note), updated_at = ? WHERE id = ?').run(
+      parsed.data.status,
+      parsed.data.adminNote ?? null,
+      new Date().toISOString(),
+      req.params.id
+    );
+    if (existing.user_id) {
+      createNotification(
+        String(existing.user_id),
+        `Support Ticket ${parsed.data.status.replace('_', ' ')}`,
+        `Your request "${String(existing.subject)}" has been updated by TREMP Support.`,
+        '/vendor/support'
+      );
+    }
+    writeAuditLog(req.user!.id, 'admin', `SUPPORT_${parsed.data.status.toUpperCase()}`, 'support_enquiry', String(req.params.id), '');
+    res.json({ updated: true });
   });
 
   router.get('/admin/listings', requireAuth, requireRoles('admin'), (_req, res) => {
     const rows = db
       .prepare(
-        `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug, v.verification_status as vendor_verification_status
+        `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug, v.entity_type as vendor_entity_type,
+                v.verification_status as vendor_verification_status
          FROM properties p
          JOIN vendor_profiles v ON v.id = p.vendor_id
          ORDER BY p.status = 'pending_review' DESC, p.updated_at DESC`
@@ -2752,14 +3446,14 @@ export function createApiRouter() {
       .prepare(
         `SELECT s.*, v.business_name
          FROM subscriptions s JOIN vendor_profiles v ON v.id = s.vendor_id
-         ORDER BY s.created_at DESC LIMIT 30`
+         ORDER BY s.created_at DESC LIMIT 40`
       )
       .all() as Record<string, unknown>[];
     const orders = db
       .prepare(
         `SELECT po.*, v.business_name
          FROM payment_orders po JOIN vendor_profiles v ON v.id = po.vendor_id
-         ORDER BY po.created_at DESC LIMIT 30`
+         ORDER BY po.created_at DESC LIMIT 40`
       )
       .all() as Record<string, unknown>[];
     const promotions = db
@@ -2768,7 +3462,7 @@ export function createApiRouter() {
          FROM property_promotions pp
          JOIN properties p ON p.id = pp.property_id
          JOIN vendor_profiles v ON v.id = pp.vendor_id
-         ORDER BY pp.created_at DESC LIMIT 30`
+         ORDER BY pp.created_at DESC LIMIT 40`
       )
       .all() as Record<string, unknown>[];
 

@@ -1,9 +1,73 @@
-export type UserRole = 'seeker' | 'vendor' | 'agency' | 'admin';
+export type UserRole =
+  | 'seeker'
+  | 'owner'
+  | 'estate_agent'
+  | 'developer'
+  | 'vendor'
+  | 'agency'
+  | 'admin';
+
+export type PublicAccountRole = 'seeker' | 'owner' | 'estate_agent' | 'developer';
+
+export function isVendorRole(role: string | undefined | null): boolean {
+  return (
+    role === 'owner' ||
+    role === 'estate_agent' ||
+    role === 'developer' ||
+    role === 'vendor' ||
+    role === 'agency'
+  );
+}
+
+export function isCompanyVerificationEligible(role: string | undefined | null): boolean {
+  return role === 'estate_agent' || role === 'developer' || role === 'agency';
+}
+
+export function getAccountTypeLabel(role: string | undefined | null): string {
+  switch (role) {
+    case 'seeker':
+      return 'Property Seeker';
+    case 'owner':
+      return 'Owner';
+    case 'estate_agent':
+      return 'Estate Agent';
+    case 'developer':
+      return 'Developer';
+    case 'agency':
+      return 'Estate Agent / Agency';
+    case 'vendor':
+      return 'Owner / Vendor';
+    case 'admin':
+      return 'Administrator';
+    default:
+      return 'Member';
+  }
+}
 
 export type PropertyCategory = 'residential' | 'commercial' | 'land_banking' | 'buy_build';
 export type PropertyPurpose = 'buy' | 'rent' | 'shortlet' | 'lease' | 'land_banking' | 'buy_build' | 'jv';
 export type PropertyStatus = 'draft' | 'pending_review' | 'published' | 'rejected' | 'suspended' | 'sold';
-export type VerificationStatus = 'unverified' | 'pending' | 'under_review' | 'verified' | 'rejected';
+
+export type VerificationStatus =
+  | 'not_started'
+  | 'identity_required'
+  | 'profile_incomplete'
+  | 'awaiting_documents'
+  | 'submitted'
+  | 'under_review'
+  | 'additional_info_required'
+  | 'approved'
+  | 'rejected';
+
+export type IdentityVerificationStatus =
+  | 'not_started'
+  | 'submitted'
+  | 'under_review'
+  | 'approved'
+  | 'rejected';
+
+export type WebsiteProvisionStatus = 'not_requested' | 'pending_provisioning' | 'provisioned';
+
 export type FeatureCategory = 'infrastructure' | 'amenity';
 
 export interface PropertyFeatureItem {
@@ -29,11 +93,13 @@ export interface UserAccount {
 export interface VendorProfile {
   id: string;
   userId: string;
-  entityType: 'vendor' | 'agency';
+  entityType: 'owner' | 'estate_agent' | 'developer' | 'vendor' | 'agency';
   businessName: string;
   slug: string;
   representativeName: string;
   representativeRole: string;
+  businessEmail?: string;
+  businessPhone?: string;
   rcNumber: string;
   tinNumber: string;
   scumlNumber: string;
@@ -51,6 +117,14 @@ export interface VendorProfile {
   verificationProvider?: string;
   verificationReference?: string;
   verificationUpdatedAt?: string;
+  identityStatus?: IdentityVerificationStatus;
+  identityNotes?: string;
+  companyLocked?: boolean;
+  websiteStatus?: WebsiteProvisionStatus;
+  websiteUrl?: string;
+  onboardingStep?: number;
+  onboardingCompleted?: boolean;
+  addressDocType?: string;
   avgResponseTime: string;
   memberSince: string;
   rating: number;
@@ -73,7 +147,14 @@ export interface AgencyTeamMember {
 export interface KycDocument {
   id: string;
   vendorId: string;
-  docType: 'representative_id' | 'cac_cert' | 'cac_form_1_1' | 'scuml_cert' | 'other';
+  docType:
+    | 'representative_id'
+    | 'company_reg'
+    | 'proof_of_address'
+    | 'cac_cert'
+    | 'cac_form_1_1'
+    | 'scuml_cert'
+    | 'other';
   docLabel: string;
   fileName: string;
   fileUrl: string;
@@ -101,6 +182,7 @@ export interface PropertyListing {
   vendorId: string;
   vendorName?: string;
   vendorSlug?: string;
+  vendorEntityType?: string;
   vendorVerified?: boolean;
   vendorVerificationStatus?: VerificationStatus;
   vendorRating?: number;
@@ -144,6 +226,7 @@ export interface PropertyListing {
   isFeatured: boolean;
   isPromoted: boolean;
   promotionTier?: string | null;
+  promotionStatus?: BoostStatus;
   viewsCount: number;
   inquiriesCount?: number;
   createdAt: string;
@@ -172,17 +255,30 @@ export interface EnquiryRecord {
   createdAt: string;
 }
 
+export type PlanCode = 'basic' | 'standard' | 'premium';
+
 export interface SubscriptionRecord {
   id: string;
   vendorId: string;
-  planCode: 'standard' | 'premium';
-  billingMonths: 1 | 3 | 6 | 12;
+  planCode: PlanCode;
+  billingMonths: 0 | 1 | 3 | 6 | 12;
   status: 'active' | 'pending_payment' | 'expired' | 'cancelled';
   startsAt: string;
-  expiresAt: string;
+  expiresAt: string | null;
   autoRenew: boolean;
   createdAt: string;
 }
+
+export type BoostPackageCode = 'boost_2' | 'boost_3' | 'boost_5' | 'boost_10' | 'boost_20';
+export type LegacyPromotionCode = 'promo_1w' | 'promo_2w' | 'promo_1m';
+export type PromotionPackageCode = BoostPackageCode | LegacyPromotionCode;
+
+export type BoostStatus =
+  | 'not_boosted'
+  | 'awaiting_payment'
+  | 'active'
+  | 'expired'
+  | 'payment_failed';
 
 export interface PromotionRecord {
   id: string;
@@ -190,30 +286,47 @@ export interface PromotionRecord {
   propertyTitle?: string;
   propertyRef?: string;
   vendorId: string;
-  packageCode: 'promo_1w' | 'promo_2w' | 'promo_1m';
-  status: 'active' | 'pending_payment' | 'expired';
+  packageCode: PromotionPackageCode;
+  status: 'awaiting_payment' | 'pending_payment' | 'active' | 'expired' | 'payment_failed';
   startsAt: string;
-  expiresAt: string;
+  expiresAt: string | null;
   viewsGenerated: number;
   leadsGenerated: number;
   createdAt: string;
 }
+
+export type PaymentOrderStatus = 'pending' | 'successful' | 'failed' | 'cancelled' | 'refunded' | 'verified';
 
 export interface PaymentOrder {
   id: string;
   reference: string;
   userId: string;
   vendorId: string;
-  orderType: 'subscription' | 'promotion';
+  orderType: 'subscription' | 'promotion' | 'boost';
   targetId: string;
-  paymentMethod: 'card' | 'bank_transfer';
+  paymentMethod: 'card' | 'bank_transfer' | 'test_sandbox';
   subtotalNgn: number;
   discountNgn: number;
   vatNgn: number;
   totalNgn: number;
-  status: 'pending' | 'verified' | 'failed';
+  status: PaymentOrderStatus;
   createdAt: string;
   verifiedAt: string | null;
+}
+
+export interface SupportEnquiry {
+  id: string;
+  userId: string | null;
+  fullName: string;
+  email: string;
+  phone: string;
+  category: 'general' | 'verification' | 'bank_reference' | 'billing' | 'company_update' | 'technical';
+  subject: string;
+  message: string;
+  status: 'open' | 'in_progress' | 'resolved';
+  adminNote: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AuditLogEntry {

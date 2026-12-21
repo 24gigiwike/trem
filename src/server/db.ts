@@ -23,7 +23,7 @@ export function initDatabase(): void {
       first_name TEXT NOT NULL,
       last_name TEXT NOT NULL,
       phone TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('seeker', 'vendor', 'agency', 'admin')),
+      role TEXT NOT NULL CHECK (role IN ('seeker', 'owner', 'estate_agent', 'developer', 'vendor', 'agency', 'admin')),
       status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
       email_verified INTEGER NOT NULL DEFAULT 0,
       otp_code_hash TEXT DEFAULT '',
@@ -39,14 +39,25 @@ export function initDatabase(): void {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      token_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS vendor_profiles (
       id TEXT PRIMARY KEY,
       user_id TEXT UNIQUE NOT NULL,
-      entity_type TEXT NOT NULL CHECK (entity_type IN ('vendor', 'agency')),
+      entity_type TEXT NOT NULL CHECK (entity_type IN ('owner', 'estate_agent', 'developer', 'vendor', 'agency')),
       business_name TEXT NOT NULL,
       slug TEXT UNIQUE NOT NULL,
       representative_name TEXT NOT NULL,
       representative_role TEXT NOT NULL DEFAULT 'Principal Broker',
+      business_email TEXT DEFAULT '',
+      business_phone TEXT DEFAULT '',
       rc_number TEXT DEFAULT '',
       tin_number TEXT DEFAULT '',
       scuml_number TEXT DEFAULT '',
@@ -59,17 +70,43 @@ export function initDatabase(): void {
       country TEXT DEFAULT 'Nigeria',
       bio TEXT DEFAULT '',
       logo_url TEXT DEFAULT '',
-      verification_status TEXT NOT NULL DEFAULT 'unverified' CHECK (verification_status IN ('unverified', 'pending', 'under_review', 'verified', 'rejected')),
+      verification_status TEXT NOT NULL DEFAULT 'not_started' CHECK (verification_status IN ('unverified', 'pending', 'under_review', 'verified', 'rejected', 'not_started', 'identity_required', 'profile_incomplete', 'awaiting_documents', 'submitted', 'additional_info_required', 'approved')),
       verification_notes TEXT DEFAULT '',
       verification_provider TEXT DEFAULT 'manual_review',
       verification_reference TEXT DEFAULT '',
       verification_updated_at TEXT DEFAULT '',
+      identity_status TEXT NOT NULL DEFAULT 'not_started',
+      identity_notes TEXT DEFAULT '',
+      company_locked INTEGER NOT NULL DEFAULT 0,
+      website_status TEXT NOT NULL DEFAULT 'not_requested',
+      website_url TEXT DEFAULT '',
+      onboarding_step INTEGER NOT NULL DEFAULT 1,
+      onboarding_completed INTEGER NOT NULL DEFAULT 0,
+      address_doc_type TEXT DEFAULT '',
       avg_response_time TEXT DEFAULT '< 1 hr',
       member_since TEXT DEFAULT '2025',
       rating REAL NOT NULL DEFAULT 4.8,
       review_count INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS verification_applications (
+      id TEXT PRIMARY KEY,
+      vendor_id TEXT UNIQUE NOT NULL,
+      account_type TEXT NOT NULL,
+      identity_confirmed INTEGER NOT NULL DEFAULT 0,
+      profile_confirmed INTEGER NOT NULL DEFAULT 0,
+      reg_doc_id TEXT DEFAULT '',
+      address_doc_type TEXT DEFAULT '',
+      address_doc_id TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'not_started',
+      reviewer_note TEXT DEFAULT '',
+      submitted_at TEXT DEFAULT NULL,
+      reviewed_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (vendor_id) REFERENCES vendor_profiles(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS agency_team_members (
@@ -101,12 +138,12 @@ export function initDatabase(): void {
     CREATE TABLE IF NOT EXISTS subscriptions (
       id TEXT PRIMARY KEY,
       vendor_id TEXT NOT NULL,
-      plan_code TEXT NOT NULL CHECK (plan_code IN ('standard', 'premium')),
-      billing_months INTEGER NOT NULL CHECK (billing_months IN (1, 3, 6, 12)),
+      plan_code TEXT NOT NULL CHECK (plan_code IN ('basic', 'standard', 'premium')),
+      billing_months INTEGER NOT NULL CHECK (billing_months IN (0, 1, 3, 6, 12)),
       status TEXT NOT NULL CHECK (status IN ('active', 'pending_payment', 'expired', 'cancelled')),
       starts_at TEXT NOT NULL,
-      expires_at TEXT NOT NULL,
-      auto_renew INTEGER NOT NULL DEFAULT 1,
+      expires_at TEXT DEFAULT NULL,
+      auto_renew INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       FOREIGN KEY (vendor_id) REFERENCES vendor_profiles(id) ON DELETE CASCADE
     );
@@ -166,15 +203,24 @@ export function initDatabase(): void {
       id TEXT PRIMARY KEY,
       property_id TEXT NOT NULL,
       vendor_id TEXT NOT NULL,
-      package_code TEXT NOT NULL CHECK (package_code IN ('promo_1w', 'promo_2w', 'promo_1m')),
-      status TEXT NOT NULL CHECK (status IN ('active', 'pending_payment', 'expired')),
+      package_code TEXT NOT NULL CHECK (package_code IN ('boost_2', 'boost_3', 'boost_5', 'boost_10', 'boost_20', 'promo_1w', 'promo_2w', 'promo_1m')),
+      status TEXT NOT NULL CHECK (status IN ('awaiting_payment', 'pending_payment', 'active', 'expired', 'payment_failed')),
       starts_at TEXT NOT NULL,
-      expires_at TEXT NOT NULL,
+      expires_at TEXT DEFAULT NULL,
       views_generated INTEGER NOT NULL DEFAULT 0,
       leads_generated INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE CASCADE,
       FOREIGN KEY (vendor_id) REFERENCES vendor_profiles(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS boost_batch_items (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL,
+      promotion_id TEXT NOT NULL,
+      property_id TEXT NOT NULL,
+      vendor_id TEXT NOT NULL,
+      created_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS saved_properties (
@@ -212,18 +258,33 @@ export function initDatabase(): void {
       reference TEXT UNIQUE NOT NULL,
       user_id TEXT NOT NULL,
       vendor_id TEXT NOT NULL,
-      order_type TEXT NOT NULL CHECK (order_type IN ('subscription', 'promotion')),
+      order_type TEXT NOT NULL CHECK (order_type IN ('subscription', 'promotion', 'boost')),
       target_id TEXT NOT NULL,
-      payment_method TEXT NOT NULL CHECK (payment_method IN ('card', 'bank_transfer')),
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('card', 'bank_transfer', 'test_sandbox')),
       subtotal_ngn INTEGER NOT NULL,
       discount_ngn INTEGER NOT NULL DEFAULT 0,
       vat_ngn INTEGER NOT NULL,
       total_ngn INTEGER NOT NULL,
-      total_usd REAL NOT NULL,
-      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'verified', 'failed')),
+      total_usd REAL NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'successful', 'verified', 'failed', 'cancelled', 'refunded')),
       idempotency_key TEXT UNIQUE NOT NULL,
       created_at TEXT NOT NULL,
       verified_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS support_enquiries (
+      id TEXT PRIMARY KEY,
+      user_id TEXT DEFAULT NULL,
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      phone TEXT DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'general',
+      subject TEXT NOT NULL,
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'resolved')),
+      admin_note TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS payment_events (
@@ -280,6 +341,13 @@ function getColumnNames(tableName: string): Set<string> {
   return new Set(cols.map((c) => c.name));
 }
 
+function getTableSql(tableName: string): string {
+  const row = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(tableName) as { sql?: string } | undefined;
+  return row?.sql || '';
+}
+
 function runMigrations(): void {
   const propCols = getColumnNames('properties');
   if (!propCols.has('country')) {
@@ -292,11 +360,96 @@ function runMigrations(): void {
     db.exec("ALTER TABLE properties ADD COLUMN shortlet_details_json TEXT DEFAULT NULL;");
   }
 
-  const vendorTableMeta = db
-    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'vendor_profiles'")
-    .get() as { sql?: string } | undefined;
+  // Ensure new tables exist on older databases
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      token_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
 
-  if (vendorTableMeta?.sql && !vendorTableMeta.sql.includes("'under_review'")) {
+    CREATE TABLE IF NOT EXISTS verification_applications (
+      id TEXT PRIMARY KEY,
+      vendor_id TEXT UNIQUE NOT NULL,
+      account_type TEXT NOT NULL,
+      identity_confirmed INTEGER NOT NULL DEFAULT 0,
+      profile_confirmed INTEGER NOT NULL DEFAULT 0,
+      reg_doc_id TEXT DEFAULT '',
+      address_doc_type TEXT DEFAULT '',
+      address_doc_id TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'not_started',
+      reviewer_note TEXT DEFAULT '',
+      submitted_at TEXT DEFAULT NULL,
+      reviewed_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (vendor_id) REFERENCES vendor_profiles(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS boost_batch_items (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL,
+      promotion_id TEXT NOT NULL,
+      property_id TEXT NOT NULL,
+      vendor_id TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS support_enquiries (
+      id TEXT PRIMARY KEY,
+      user_id TEXT DEFAULT NULL,
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      phone TEXT DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'general',
+      subject TEXT NOT NULL,
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'resolved')),
+      admin_note TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+
+  // 1. Rebuild users table if CHECK lacks new account types
+  if (!getTableSql('users').includes("'estate_agent'")) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN');
+    try {
+      db.exec(`
+        CREATE TABLE users_new (
+          id TEXT PRIMARY KEY,
+          email TEXT UNIQUE NOT NULL,
+          password_hash TEXT NOT NULL,
+          first_name TEXT NOT NULL,
+          last_name TEXT NOT NULL,
+          phone TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('seeker', 'owner', 'estate_agent', 'developer', 'vendor', 'agency', 'admin')),
+          status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
+          email_verified INTEGER NOT NULL DEFAULT 0,
+          otp_code_hash TEXT DEFAULT '',
+          otp_expires_at TEXT DEFAULT '',
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO users_new SELECT id, email, password_hash, first_name, last_name, phone, role, status, email_verified, otp_code_hash, otp_expires_at, created_at FROM users;
+        DROP TABLE users;
+        ALTER TABLE users_new RENAME TO users;
+      `);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+
+  // 2. Rebuild vendor_profiles table if CHECK lacks new entity types or 9-state verification
+  const vendorSql = getTableSql('vendor_profiles');
+  if (vendorSql && (!vendorSql.includes("'additional_info_required'") || !vendorSql.includes("'estate_agent'"))) {
     const existingCols = getColumnNames('vendor_profiles');
     const colOrDefault = (col: string, fallback: string) =>
       existingCols.has(col) ? `COALESCE(${col}, ${fallback})` : fallback;
@@ -308,11 +461,13 @@ function runMigrations(): void {
         CREATE TABLE vendor_profiles_new (
           id TEXT PRIMARY KEY,
           user_id TEXT UNIQUE NOT NULL,
-          entity_type TEXT NOT NULL CHECK (entity_type IN ('vendor', 'agency')),
+          entity_type TEXT NOT NULL CHECK (entity_type IN ('owner', 'estate_agent', 'developer', 'vendor', 'agency')),
           business_name TEXT NOT NULL,
           slug TEXT UNIQUE NOT NULL,
           representative_name TEXT NOT NULL,
           representative_role TEXT NOT NULL DEFAULT 'Principal Broker',
+          business_email TEXT DEFAULT '',
+          business_phone TEXT DEFAULT '',
           rc_number TEXT DEFAULT '',
           tin_number TEXT DEFAULT '',
           scuml_number TEXT DEFAULT '',
@@ -325,11 +480,19 @@ function runMigrations(): void {
           country TEXT DEFAULT 'Nigeria',
           bio TEXT DEFAULT '',
           logo_url TEXT DEFAULT '',
-          verification_status TEXT NOT NULL DEFAULT 'unverified' CHECK (verification_status IN ('unverified', 'pending', 'under_review', 'verified', 'rejected')),
+          verification_status TEXT NOT NULL DEFAULT 'not_started' CHECK (verification_status IN ('unverified', 'pending', 'under_review', 'verified', 'rejected', 'not_started', 'identity_required', 'profile_incomplete', 'awaiting_documents', 'submitted', 'additional_info_required', 'approved')),
           verification_notes TEXT DEFAULT '',
           verification_provider TEXT DEFAULT 'manual_review',
           verification_reference TEXT DEFAULT '',
           verification_updated_at TEXT DEFAULT '',
+          identity_status TEXT NOT NULL DEFAULT 'not_started',
+          identity_notes TEXT DEFAULT '',
+          company_locked INTEGER NOT NULL DEFAULT 0,
+          website_status TEXT NOT NULL DEFAULT 'not_requested',
+          website_url TEXT DEFAULT '',
+          onboarding_step INTEGER NOT NULL DEFAULT 1,
+          onboarding_completed INTEGER NOT NULL DEFAULT 0,
+          address_doc_type TEXT DEFAULT '',
           avg_response_time TEXT DEFAULT '< 1 hr',
           member_since TEXT DEFAULT '2025',
           rating REAL NOT NULL DEFAULT 4.8,
@@ -341,19 +504,32 @@ function runMigrations(): void {
       db.exec(`
         INSERT INTO vendor_profiles_new (
           id, user_id, entity_type, business_name, slug, representative_name, representative_role,
+          business_email, business_phone,
           rc_number, tin_number, scuml_number, redan_number, lasrera_license,
           address, abuja_address, city, state, country, bio, logo_url,
           verification_status, verification_notes, verification_provider, verification_reference, verification_updated_at,
+          identity_status, identity_notes, company_locked, website_status, website_url,
+          onboarding_step, onboarding_completed, address_doc_type,
           avg_response_time, member_since, rating, review_count, created_at
         )
         SELECT
           id, user_id, entity_type, business_name, slug, representative_name, representative_role,
+          ${colOrDefault('business_email', "''")},
+          ${colOrDefault('business_phone', "''")},
           rc_number, tin_number, scuml_number, redan_number, lasrera_license,
           address, abuja_address, city, state, ${colOrDefault('country', "'Nigeria'")}, bio, logo_url,
           verification_status, verification_notes,
           ${colOrDefault('verification_provider', "'manual_review'")},
           ${colOrDefault('verification_reference', "''")},
           ${colOrDefault('verification_updated_at', "''")},
+          CASE WHEN verification_status IN ('verified', 'approved') THEN 'approved' ELSE ${colOrDefault('identity_status', "'not_started'")} END,
+          ${colOrDefault('identity_notes', "''")},
+          CASE WHEN verification_status IN ('verified', 'approved') THEN 1 ELSE ${colOrDefault('company_locked', '0')} END,
+          ${colOrDefault('website_status', "'not_requested'")},
+          ${colOrDefault('website_url', "''")},
+          ${colOrDefault('onboarding_step', '7')},
+          ${colOrDefault('onboarding_completed', '1')},
+          ${colOrDefault('address_doc_type', "''")},
           avg_response_time, member_since, rating, review_count, created_at
         FROM vendor_profiles;
       `);
@@ -366,21 +542,129 @@ function runMigrations(): void {
     } finally {
       db.exec('PRAGMA foreign_keys = ON;');
     }
-    return;
+  } else {
+    const vendorCols = getColumnNames('vendor_profiles');
+    const addCol = (name: string, def: string) => {
+      if (!vendorCols.has(name)) db.exec(`ALTER TABLE vendor_profiles ADD COLUMN ${name} ${def};`);
+    };
+    addCol('country', "TEXT DEFAULT 'Nigeria'");
+    addCol('verification_provider', "TEXT DEFAULT 'manual_review'");
+    addCol('verification_reference', "TEXT DEFAULT ''");
+    addCol('verification_updated_at', "TEXT DEFAULT ''");
+    addCol('business_email', "TEXT DEFAULT ''");
+    addCol('business_phone', "TEXT DEFAULT ''");
+    addCol('identity_status', "TEXT NOT NULL DEFAULT 'not_started'");
+    addCol('identity_notes', "TEXT DEFAULT ''");
+    addCol('company_locked', 'INTEGER NOT NULL DEFAULT 0');
+    addCol('website_status', "TEXT NOT NULL DEFAULT 'not_requested'");
+    addCol('website_url', "TEXT DEFAULT ''");
+    addCol('onboarding_step', 'INTEGER NOT NULL DEFAULT 1');
+    addCol('onboarding_completed', 'INTEGER NOT NULL DEFAULT 0');
+    addCol('address_doc_type', "TEXT DEFAULT ''");
   }
 
-  const vendorCols = getColumnNames('vendor_profiles');
-  if (!vendorCols.has('country')) {
-    db.exec("ALTER TABLE vendor_profiles ADD COLUMN country TEXT DEFAULT 'Nigeria';");
+  // 3. Rebuild subscriptions table if CHECK lacks 'basic' or nullable expires_at
+  const subSql = getTableSql('subscriptions');
+  if (subSql && (!subSql.includes("'basic'") || subSql.includes('expires_at TEXT NOT NULL'))) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN');
+    try {
+      db.exec(`
+        CREATE TABLE subscriptions_new (
+          id TEXT PRIMARY KEY,
+          vendor_id TEXT NOT NULL,
+          plan_code TEXT NOT NULL CHECK (plan_code IN ('basic', 'standard', 'premium')),
+          billing_months INTEGER NOT NULL CHECK (billing_months IN (0, 1, 3, 6, 12)),
+          status TEXT NOT NULL CHECK (status IN ('active', 'pending_payment', 'expired', 'cancelled')),
+          starts_at TEXT NOT NULL,
+          expires_at TEXT DEFAULT NULL,
+          auto_renew INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (vendor_id) REFERENCES vendor_profiles(id) ON DELETE CASCADE
+        );
+        INSERT INTO subscriptions_new SELECT id, vendor_id, plan_code, billing_months, status, starts_at, expires_at, auto_renew, created_at FROM subscriptions;
+        DROP TABLE subscriptions;
+        ALTER TABLE subscriptions_new RENAME TO subscriptions;
+      `);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
   }
-  if (!vendorCols.has('verification_provider')) {
-    db.exec("ALTER TABLE vendor_profiles ADD COLUMN verification_provider TEXT DEFAULT 'manual_review';");
+
+  // 4. Rebuild property_promotions table if CHECK lacks boost_* codes
+  const promoSql = getTableSql('property_promotions');
+  if (promoSql && !promoSql.includes("'boost_2'")) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN');
+    try {
+      db.exec(`
+        CREATE TABLE property_promotions_new (
+          id TEXT PRIMARY KEY,
+          property_id TEXT NOT NULL,
+          vendor_id TEXT NOT NULL,
+          package_code TEXT NOT NULL CHECK (package_code IN ('boost_2', 'boost_3', 'boost_5', 'boost_10', 'boost_20', 'promo_1w', 'promo_2w', 'promo_1m')),
+          status TEXT NOT NULL CHECK (status IN ('awaiting_payment', 'pending_payment', 'active', 'expired', 'payment_failed')),
+          starts_at TEXT NOT NULL,
+          expires_at TEXT DEFAULT NULL,
+          views_generated INTEGER NOT NULL DEFAULT 0,
+          leads_generated INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE CASCADE,
+          FOREIGN KEY (vendor_id) REFERENCES vendor_profiles(id) ON DELETE CASCADE
+        );
+        INSERT INTO property_promotions_new SELECT id, property_id, vendor_id, package_code, status, starts_at, expires_at, views_generated, leads_generated, created_at FROM property_promotions;
+        DROP TABLE property_promotions;
+        ALTER TABLE property_promotions_new RENAME TO property_promotions;
+      `);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
   }
-  if (!vendorCols.has('verification_reference')) {
-    db.exec("ALTER TABLE vendor_profiles ADD COLUMN verification_reference TEXT DEFAULT '';");
-  }
-  if (!vendorCols.has('verification_updated_at')) {
-    db.exec("ALTER TABLE vendor_profiles ADD COLUMN verification_updated_at TEXT DEFAULT '';");
+
+  // 5. Rebuild payment_orders table if CHECK lacks 'boost' / 'successful' / 'test_sandbox'
+  const paySql = getTableSql('payment_orders');
+  if (paySql && (!paySql.includes("'boost'") || !paySql.includes("'successful'"))) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN');
+    try {
+      db.exec(`
+        CREATE TABLE payment_orders_new (
+          id TEXT PRIMARY KEY,
+          reference TEXT UNIQUE NOT NULL,
+          user_id TEXT NOT NULL,
+          vendor_id TEXT NOT NULL,
+          order_type TEXT NOT NULL CHECK (order_type IN ('subscription', 'promotion', 'boost')),
+          target_id TEXT NOT NULL,
+          payment_method TEXT NOT NULL CHECK (payment_method IN ('card', 'bank_transfer', 'test_sandbox')),
+          subtotal_ngn INTEGER NOT NULL,
+          discount_ngn INTEGER NOT NULL DEFAULT 0,
+          vat_ngn INTEGER NOT NULL,
+          total_ngn INTEGER NOT NULL,
+          total_usd REAL NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'successful', 'verified', 'failed', 'cancelled', 'refunded')),
+          idempotency_key TEXT UNIQUE NOT NULL,
+          created_at TEXT NOT NULL,
+          verified_at TEXT
+        );
+        INSERT INTO payment_orders_new SELECT id, reference, user_id, vendor_id, order_type, target_id, payment_method, subtotal_ngn, discount_ngn, vat_ngn, total_ngn, total_usd, status, idempotency_key, created_at, verified_at FROM payment_orders;
+        DROP TABLE payment_orders;
+        ALTER TABLE payment_orders_new RENAME TO payment_orders;
+      `);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
   }
 }
 

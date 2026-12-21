@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CheckCircle2, ImagePlus, Pencil, Plus, Save, ShieldCheck, Trash2, UploadCloud } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type {
@@ -58,8 +58,9 @@ const COUNTRY_SUGGESTIONS = [
 
 export function AddPropertyWizardPage() {
   const { vendorProfile, subscription, user, apiFetch } = useApp();
+  const { id: paramEditId } = useParams();
   const [searchParams] = useSearchParams();
-  const editId = searchParams.get('edit');
+  const editId = paramEditId || searchParams.get('edit');
   const navigate = useNavigate();
 
   const [step, setStep] = useState(1);

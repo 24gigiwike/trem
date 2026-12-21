@@ -5,6 +5,7 @@ import {
   Building2,
   CheckCircle2,
   Clock,
+  Globe,
   Mail,
   MapPin,
   MessageCircle,
@@ -60,6 +61,8 @@ interface AgencyDetail {
   reviewCount: number;
   phone: string;
   email: string;
+  websiteStatus?: string;
+  websiteUrl?: string;
 }
 
 export function AgenciesDirectoryPage() {
@@ -308,6 +311,17 @@ export function AgencyMicrositePage() {
                 <Mail className="w-4 h-4" />
                 <span>Send Formal Inquiry</span>
               </button>
+              {agency.websiteStatus === 'provisioned' && agency.websiteUrl && (
+                <a
+                  href={agency.websiteUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-md bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
+                >
+                  <Globe className="w-4 h-4" />
+                  <span>Website</span>
+                </a>
+              )}
             </div>
           </div>
 

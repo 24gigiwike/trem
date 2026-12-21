@@ -136,7 +136,7 @@ export function VendorPropertiesPage() {
               <span>Export CSV</span>
             </button>
             <Link
-              to="/vendor/add"
+              to="/vendor/properties/new"
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#E8C547] hover:bg-[#D9B330] text-[#0B1B48] text-xs font-bold"
             >
               <PlusCircle className="w-4 h-4" />
@@ -232,7 +232,7 @@ export function VendorPropertiesPage() {
           <div className="bg-white rounded-lg border border-[#DCE3F0] p-12 text-center space-y-3">
             <h3 className="font-display font-bold text-lg text-[#0B1B48]">No Properties in This View</h3>
             <p className="text-xs text-[#5A6782]">Create a new property listing using the 9-step Property Wizard.</p>
-            <Link to="/vendor/add" className="inline-block px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold">
+            <Link to="/vendor/properties/new" className="inline-block px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold">
               + Add Property
             </Link>
           </div>
@@ -306,7 +306,7 @@ export function VendorPropertiesPage() {
 
                   <div className="flex items-center gap-2">
                     <Link
-                      to={`/vendor/add?edit=${prop.id}`}
+                      to={`/vendor/properties/${prop.id}/edit`}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-[#EEF2FA] hover:bg-[#DCE3F0] text-[#0B1B48] text-xs font-bold"
                     >
                       <Pencil className="w-3.5 h-3.5" />
@@ -314,7 +314,7 @@ export function VendorPropertiesPage() {
                     </Link>
                     {prop.status === 'published' && (
                       <Link
-                        to={`/vendor/promote?propertyId=${prop.id}`}
+                        to={`/vendor/promotions?propertyId=${prop.id}`}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-[#E8C547] hover:bg-[#D9B330] text-[#0B1B48] text-xs font-bold"
                       >
                         <Megaphone className="w-3.5 h-3.5" />

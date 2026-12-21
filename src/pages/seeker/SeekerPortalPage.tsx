@@ -1,15 +1,42 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Bookmark, CheckCircle2, Compass, LogOut, MessageSquare, Search, User } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Bookmark,
+  CheckCircle2,
+  Compass,
+  Eye,
+  EyeOff,
+  KeyRound,
+  LogOut,
+  MessageSquare,
+  Search,
+  User,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import type { EnquiryRecord, PropertyListing } from '../../shared/types';
+import { getAccountTypeLabel, type EnquiryRecord, type PropertyListing } from '../../shared/types';
+import { getVerificationMeta } from '../../shared/verification';
+import { SUBSCRIPTION_PLANS } from '../../shared/commercial';
 import { PropertyCard } from '../../components/PropertyCard';
 
-export function SeekerPortalPage() {
-  const { user, savedIds, logout, updateProfile, apiFetch } = useApp();
+type AccountTab = 'overview' | 'saved' | 'enquiries' | 'profile';
+
+export function SeekerPortalPage({ initialTab = 'overview' }: { initialTab?: AccountTab }) {
+  const {
+    user,
+    vendorProfile,
+    subscription,
+    savedIds,
+    isVendor,
+    logout,
+    updateProfile,
+    changePassword,
+    upgradeAccountType,
+    apiFetch,
+  } = useApp();
   const navigate = useNavigate();
 
-  const [tab, setTab] = useState<'overview' | 'saved' | 'enquiries' | 'profile'>('overview');
+  const [tab, setTab] = useState<AccountTab>(initialTab);
   const [savedProps, setSavedProps] = useState<PropertyListing[]>([]);
   const [enquiries, setEnquiries] = useState<EnquiryRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -21,6 +48,22 @@ export function SeekerPortalPage() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState('');
   const [profileErr, setProfileErr] = useState('');
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showPwd, setShowPwd] = useState(false);
+  const [pwdSaving, setPwdSaving] = useState(false);
+  const [pwdMsg, setPwdMsg] = useState('');
+  const [pwdErr, setPwdErr] = useState('');
+
+  const [upgradingRole, setUpgradingRole] = useState(false);
+  const [roleMsg, setRoleMsg] = useState('');
+  const [roleErr, setRoleErr] = useState('');
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     if (!user) return;
@@ -45,7 +88,7 @@ export function SeekerPortalPage() {
       })
       .catch((err) => {
         if (!active) return;
-        setLoadError(err instanceof Error ? err.message : 'Unable to load your dashboard data.');
+        setLoadError(err instanceof Error ? err.message : 'Unable to load your account data.');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -70,19 +113,66 @@ export function SeekerPortalPage() {
     }
   };
 
+  const handlePasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdMsg('');
+    setPwdErr('');
+    if (newPassword.length < 8) {
+      setPwdErr('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPwdErr('New passwords do not match.');
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      await changePassword(currentPassword, newPassword);
+      setPwdMsg('Password updated successfully.');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+    } catch (err) {
+      setPwdErr(err instanceof Error ? err.message : 'Unable to update password.');
+    } finally {
+      setPwdSaving(false);
+    }
+  };
+
+  const handleUpgrade = async (targetRole: 'estate_agent' | 'developer') => {
+    setUpgradingRole(true);
+    setRoleMsg('');
+    setRoleErr('');
+    try {
+      await upgradeAccountType(targetRole);
+      setRoleMsg(
+        `Account updated to ${targetRole === 'estate_agent' ? 'Estate Agent' : 'Developer'}. You can now apply for company verification.`
+      );
+    } catch (err) {
+      setRoleErr(err instanceof Error ? err.message : 'Could not update account type.');
+    } finally {
+      setUpgradingRole(false);
+    }
+  };
+
   if (!user) {
     return (
-      <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+      <div className="max-w-lg mx-auto px-4 py-16 text-center">
         <div className="h-32 rounded-lg bg-white border border-[#DCE3F0] animate-pulse" />
       </div>
     );
   }
 
+  const verifMeta = vendorProfile ? getVerificationMeta(vendorProfile.verificationStatus) : null;
+  const isOwnerRole = user.role === 'owner' || user.role === 'vendor';
+
   return (
     <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8 space-y-6">
       <div className="bg-[#071336] text-white rounded-lg p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-4 border border-[#1B3688]">
         <div>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#E8C547]">Property Seeker & Buyer Portal</span>
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#E8C547]">
+            {getAccountTypeLabel(user.role)} Account
+          </span>
           <h1 className="font-display font-extrabold text-2xl sm:text-3xl mt-1">
             Welcome, {user.firstName} {user.lastName}
           </h1>
@@ -90,7 +180,19 @@ export function SeekerPortalPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <Link to="/explore" className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-md bg-[#E8C547] text-[#0B1B48] text-xs font-bold">
+          {isVendor && (
+            <Link
+              to="/vendor/dashboard"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-md bg-white text-[#0B1B48] text-xs font-bold"
+            >
+              <span>Vendor Workspace</span>
+              <ArrowUpRight className="w-4 h-4" />
+            </Link>
+          )}
+          <Link
+            to="/explore"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-md bg-[#E8C547] text-[#0B1B48] text-xs font-bold"
+          >
             <Search className="w-4 h-4" />
             <span>Explore Properties</span>
           </Link>
@@ -103,7 +205,7 @@ export function SeekerPortalPage() {
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-md bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
           >
             <LogOut className="w-4 h-4" />
-            <span>Sign Out</span>
+            <span>Logout</span>
           </button>
         </div>
       </div>
@@ -112,15 +214,15 @@ export function SeekerPortalPage() {
         {[
           { key: 'overview', label: 'Overview', icon: Compass },
           { key: 'saved', label: `Saved Properties (${savedProps.length})`, icon: Bookmark },
-          { key: 'enquiries', label: `Enquiries & Inspections (${enquiries.length})`, icon: MessageSquare },
-          { key: 'profile', label: 'Profile Settings', icon: User },
+          { key: 'enquiries', label: `Enquiries (${enquiries.length})`, icon: MessageSquare },
+          { key: 'profile', label: 'My Profile', icon: User },
         ].map((t) => {
           const Icon = t.icon;
           return (
             <button
               key={t.key}
               type="button"
-              onClick={() => setTab(t.key as typeof tab)}
+              onClick={() => setTab(t.key as AccountTab)}
               className={`inline-flex items-center gap-2 px-4 py-2 rounded-md text-xs font-bold border transition-colors ${
                 tab === t.key ? 'bg-[#0B1B48] text-white border-[#0B1B48]' : 'bg-white text-[#334155] border-[#DCE3F0]'
               }`}
@@ -140,7 +242,7 @@ export function SeekerPortalPage() {
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="bg-white rounded-lg border border-[#DCE3F0] p-5">
-              <div className="text-xs font-bold text-[#5A6782]">Saved Watchlist</div>
+              <div className="text-xs font-bold text-[#5A6782]">Saved Properties</div>
               <div className="font-display font-extrabold text-3xl text-[#0B1B48] mt-1 tabular-nums">{savedProps.length}</div>
             </div>
             <div className="bg-white rounded-lg border border-[#DCE3F0] p-5">
@@ -148,20 +250,19 @@ export function SeekerPortalPage() {
               <div className="font-display font-extrabold text-3xl text-[#0B1B48] mt-1 tabular-nums">{enquiries.length}</div>
             </div>
             <div className="bg-white rounded-lg border border-[#DCE3F0] p-5">
-              <div className="text-xs font-bold text-[#5A6782]">Discovery Shortcuts</div>
-              <div className="flex flex-wrap gap-1.5 mt-2">
-                <Link to="/explore?category=residential" className="px-2.5 py-1 rounded bg-[#EEF2FA] text-[#1B3688] text-xs font-bold">Residential</Link>
-                <Link to="/explore?purpose=shortlet" className="px-2.5 py-1 rounded bg-[#FEF9C3] text-[#0B1B48] border border-[#E8C547] text-xs font-bold">Shortlets</Link>
-                <Link to="/explore?purpose=rent" className="px-2.5 py-1 rounded bg-[#EEF2FA] text-[#1B3688] text-xs font-bold">Long-Term Rent</Link>
-                <Link to="/explore?category=land_banking" className="px-2.5 py-1 rounded bg-[#EEF2FA] text-[#1B3688] text-xs font-bold">Land Banking</Link>
-                <Link to="/explore?category=buy_build" className="px-2.5 py-1 rounded bg-[#EEF2FA] text-[#1B3688] text-xs font-bold">Buy & Build</Link>
-              </div>
+              <div className="text-xs font-bold text-[#5A6782]">Account Type</div>
+              <div className="font-display font-extrabold text-xl text-[#0B1B48] mt-1">{getAccountTypeLabel(user.role)}</div>
+              {subscription && (
+                <div className="text-[11px] font-semibold text-[#1B3688] mt-1">
+                  Plan: {SUBSCRIPTION_PLANS[subscription.planCode]?.shortName}
+                </div>
+              )}
             </div>
           </div>
 
           <div>
             <div className="flex items-center justify-between mb-3">
-              <h2 className="font-display font-bold text-lg text-[#0B1B48]">Recently Saved Assets</h2>
+              <h2 className="font-display font-bold text-lg text-[#0B1B48]">Recently Saved Properties</h2>
               <button type="button" onClick={() => setTab('saved')} className="text-xs font-bold text-[#1B3688] hover:underline">
                 View All →
               </button>
@@ -188,7 +289,7 @@ export function SeekerPortalPage() {
           {savedProps.length === 0 ? (
             <div className="bg-white rounded-lg border border-[#DCE3F0] p-12 text-center space-y-3">
               <h3 className="font-display font-bold text-lg">Your Saved Watchlist is Empty</h3>
-              <p className="text-xs text-[#5A6782]">Bookmark properties while exploring to compare valuations and titles here.</p>
+              <p className="text-xs text-[#5A6782]">Bookmark properties while exploring to compare them here.</p>
               <Link to="/explore" className="inline-block px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold">
                 Explore Properties
               </Link>
@@ -213,7 +314,7 @@ export function SeekerPortalPage() {
                 <thead className="bg-[#F4F6FA] border-b border-[#DCE3F0] text-[#5A6782] uppercase tracking-wider">
                   <tr>
                     <th className="py-3 px-4">Property / Ref</th>
-                    <th className="py-3 px-4">Agency / Vendor</th>
+                    <th className="py-3 px-4">Vendor</th>
                     <th className="py-3 px-4">Type & Schedule</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4">Submitted</th>
@@ -256,55 +357,188 @@ export function SeekerPortalPage() {
       )}
 
       {tab === 'profile' && (
-        <form onSubmit={handleProfileSave} className="max-w-lg bg-white rounded-lg border border-[#DCE3F0] p-6 space-y-4">
-          <h2 className="font-display font-bold text-lg text-[#0B1B48]">Seeker Profile Settings</h2>
-          <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          {/* Edit Basic Profile */}
+          <form onSubmit={handleProfileSave} className="bg-white rounded-lg border border-[#DCE3F0] p-6 space-y-4">
+            <h2 className="font-display font-bold text-lg text-[#0B1B48]">Personal Information</h2>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold mb-1">First Name</label>
+                <input
+                  type="text"
+                  required
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1">Last Name</label>
+                <input
+                  type="text"
+                  required
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                />
+              </div>
+            </div>
             <div>
-              <label className="block text-xs font-bold mb-1">First Name</label>
+              <label className="block text-xs font-bold mb-1">Email Address</label>
               <input
-                type="text"
-                required
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                type="email"
+                disabled
+                value={user.email}
+                className="w-full px-3 py-2 rounded-md bg-[#EEF2FA] border border-[#DCE3F0] text-sm text-[#5A6782]"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold mb-1">Last Name</label>
+              <label className="block text-xs font-bold mb-1">Phone Number</label>
               <input
-                type="text"
+                type="tel"
                 required
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
                 className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
               />
             </div>
-          </div>
-          <div>
-            <label className="block text-xs font-bold mb-1">Phone / WhatsApp</label>
-            <input
-              type="tel"
-              required
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
-            />
-          </div>
-          {profileErr && (
-            <div className="p-2.5 rounded-md bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
-              {profileErr}
+            {profileErr && (
+              <div className="p-2.5 rounded-md bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                {profileErr}
+              </div>
+            )}
+            {profileMsg && (
+              <div className="p-2.5 rounded-md bg-[#DCFCE7] text-[#15803D] text-xs font-semibold flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{profileMsg}</span>
+              </div>
+            )}
+            <button type="submit" disabled={savingProfile} className="px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold disabled:opacity-60">
+              {savingProfile ? 'Saving...' : 'Save Changes'}
+            </button>
+          </form>
+
+          <div className="space-y-6">
+            {/* Change Password */}
+            <form onSubmit={handlePasswordChange} className="bg-white rounded-lg border border-[#DCE3F0] p-6 space-y-4">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-[#1B3688]" />
+                <h2 className="font-display font-bold text-lg text-[#0B1B48]">Change Password</h2>
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1">Current Password</label>
+                <div className="relative">
+                  <input
+                    type={showPwd ? 'text' : 'password'}
+                    required
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className="w-full px-3 py-2 pr-10 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPwd((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#5A6782]"
+                  >
+                    {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold mb-1">New Password</label>
+                  <input
+                    type={showPwd ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Min 8 characters"
+                    className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold mb-1">Confirm New Password</label>
+                  <input
+                    type={showPwd ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    value={confirmNewPassword}
+                    onChange={(e) => setConfirmNewPassword(e.target.value)}
+                    className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                  />
+                </div>
+              </div>
+              {pwdErr && <div className="p-2.5 rounded-md bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">{pwdErr}</div>}
+              {pwdMsg && (
+                <div className="p-2.5 rounded-md bg-[#DCFCE7] text-[#15803D] text-xs font-semibold flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{pwdMsg}</span>
+                </div>
+              )}
+              <button type="submit" disabled={pwdSaving} className="px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold disabled:opacity-60">
+                {pwdSaving ? 'Updating...' : 'Update Password'}
+              </button>
+            </form>
+
+            {/* Account Type & Verification Summary */}
+            <div className="bg-white rounded-lg border border-[#DCE3F0] p-6 space-y-3">
+              <h2 className="font-display font-bold text-base text-[#0B1B48]">Account Type & Status</h2>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="px-2.5 py-1 rounded bg-[#EEF2FA] text-[#1B3688] font-bold">
+                  {getAccountTypeLabel(user.role)}
+                </span>
+                {verifMeta && (
+                  <span className={`px-2.5 py-1 rounded text-[11px] font-bold ${verifMeta.badgeClass}`}>
+                    {verifMeta.shortLabel}
+                  </span>
+                )}
+              </div>
+
+              {isOwnerRole && (
+                <div className="pt-3 border-t border-[#DCE3F0] space-y-3">
+                  <p className="text-xs text-[#5A6782]">
+                    Want to apply for the Verified Agent badge? Switch your account type to <strong>Estate Agent</strong> or <strong>Developer</strong>.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={upgradingRole}
+                      onClick={() => handleUpgrade('estate_agent')}
+                      className="px-4 py-2 rounded-md bg-[#0B1B48] hover:bg-[#1B3688] text-white text-xs font-bold disabled:opacity-60"
+                    >
+                      Switch to Estate Agent
+                    </button>
+                    <button
+                      type="button"
+                      disabled={upgradingRole}
+                      onClick={() => handleUpgrade('developer')}
+                      className="px-4 py-2 rounded-md bg-[#EEF2FA] hover:bg-[#DCE3F0] text-[#0B1B48] text-xs font-bold disabled:opacity-60"
+                    >
+                      Switch to Developer
+                    </button>
+                  </div>
+                  {roleErr && <p className="text-xs font-semibold text-red-600">{roleErr}</p>}
+                  {roleMsg && <p className="text-xs font-semibold text-[#15803D]">{roleMsg}</p>}
+                </div>
+              )}
+
+              {isVendor && (
+                <div className="pt-3 border-t border-[#DCE3F0] flex flex-wrap gap-2 text-xs">
+                  <Link to="/vendor/subscription" className="px-3.5 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] font-bold text-[#0B1B48]">
+                    Subscription
+                  </Link>
+                  <Link to="/vendor/verification" className="px-3.5 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] font-bold text-[#0B1B48]">
+                    Verification
+                  </Link>
+                  <Link to="/vendor/support" className="px-3.5 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] font-bold text-[#0B1B48]">
+                    Help & Support
+                  </Link>
+                </div>
+              )}
             </div>
-          )}
-          {profileMsg && (
-            <div className="p-2.5 rounded-md bg-[#DCFCE7] text-[#15803D] text-xs font-semibold flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>{profileMsg}</span>
-            </div>
-          )}
-          <button type="submit" disabled={savingProfile} className="px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold disabled:opacity-60">
-            {savingProfile ? 'Saving...' : 'Save Profile Changes'}
-          </button>
-        </form>
+          </div>
+        </div>
       )}
     </div>
   );

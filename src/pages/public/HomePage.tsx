@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { PropertyListing } from '../../shared/types';
-import { formatSubscriptionPrice, SUBSCRIPTION_PLANS } from '../../shared/commercial';
+import { formatCurrencyNgn, PLAN_ORDER, SUBSCRIPTION_PLANS } from '../../shared/commercial';
 import { PropertyCard } from '../../components/PropertyCard';
 import { SafeImage } from '../../components/SafeImage';
 import { PriceDisplay } from '../../components/PriceDisplay';
@@ -428,82 +428,80 @@ export function HomePage() {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white text-[#0B1B48] rounded-lg p-6 flex flex-col justify-between border border-[#DCE3F0]">
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-display font-bold text-lg">{SUBSCRIPTION_PLANS.standard.name}</h3>
-                  <span className="px-2.5 py-0.5 rounded bg-[#EEF2FA] text-[#1B3688] text-xs font-bold">Up to 5 Listings</span>
-                </div>
-                <p className="text-xs text-[#5A6782] mt-1">{SUBSCRIPTION_PLANS.standard.tagline}</p>
-                <div className="mt-4 space-y-1.5 bg-[#F4F6FA] border border-[#DCE3F0] rounded-md p-3.5">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6782]">Monthly</span>
-                    <span className="font-display font-extrabold text-lg text-[#0B1B48] tabular-nums">
-                      {formatSubscriptionPrice('standard', 'monthly')}
-                    </span>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {PLAN_ORDER.map((code) => {
+              const plan = SUBSCRIPTION_PLANS[code];
+              const isPremium = code === 'premium';
+              return (
+                <div
+                  key={code}
+                  className={`rounded-lg p-6 flex flex-col justify-between ${
+                    isPremium
+                      ? 'bg-[#071336] text-white border-2 border-[#E8C547]'
+                      : 'bg-white text-[#0B1B48] border border-[#DCE3F0]'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider mb-2 ${
+                            isPremium ? 'bg-[#E8C547] text-[#0B1B48]' : 'bg-[#EEF2FA] text-[#1B3688]'
+                          }`}
+                        >
+                          {plan.isFree ? 'Free Launch Tier' : plan.popular ? 'Most Popular' : 'Agency & Developer'}
+                        </span>
+                        <h3 className="font-display font-bold text-lg">{plan.name}</h3>
+                      </div>
+                    </div>
+                    <p className={`text-xs mt-1 ${isPremium ? 'text-slate-300' : 'text-[#5A6782]'}`}>
+                      {plan.tagline}
+                    </p>
+                    <div
+                      className={`mt-4 rounded-md p-3.5 border ${
+                        isPremium ? 'bg-[#0B1B48] border-white/15' : 'bg-[#F4F6FA] border-[#DCE3F0]'
+                      }`}
+                    >
+                      <div className={`font-display font-extrabold text-2xl tabular-nums ${isPremium ? 'text-[#E8C547]' : 'text-[#0B1B48]'}`}>
+                        {plan.isFree ? 'FREE' : formatCurrencyNgn(plan.monthlyPriceNgn)}
+                        {!plan.isFree && (
+                          <span className={`text-xs font-medium ml-1 ${isPremium ? 'text-slate-300' : 'text-[#5A6782]'}`}>
+                            / month
+                          </span>
+                        )}
+                      </div>
+                      <div className={`text-[11px] mt-1 ${isPremium ? 'text-slate-300' : 'text-[#5A6782]'}`}>
+                        {plan.maxListings === null ? 'Unlimited active listings' : `Up to ${plan.maxListings} active listings`} · Up to {plan.maxBoostedListings} boosted
+                      </div>
+                    </div>
+                    <ul className={`mt-4 space-y-2 text-xs border-t pt-4 ${isPremium ? 'text-slate-200 border-white/15' : 'text-[#334155] border-[#DCE3F0]'}`}>
+                      {plan.features.map((f) => (
+                        <li key={f} className="flex items-start gap-2">
+                          <CheckCircle2 className={`w-4 h-4 shrink-0 mt-0.5 ${isPremium ? 'text-[#E8C547]' : 'text-[#16A34A]'}`} />
+                          <span>{f}</span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
-                  <div className="flex items-baseline justify-between gap-2 border-t border-[#DCE3F0] pt-1.5">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6782]">Yearly</span>
-                    <span className="font-display font-bold text-sm text-[#1B3688] tabular-nums">
-                      {formatSubscriptionPrice('standard', 'yearly')}
-                    </span>
-                  </div>
+                  <Link
+                    to={`/register?role=${code === 'basic' ? 'owner' : 'estate_agent'}`}
+                    className={`mt-6 block text-center py-2.5 px-4 rounded-md text-xs font-bold transition-colors ${
+                      isPremium
+                        ? 'bg-[#E8C547] hover:bg-[#D9B330] text-[#0B1B48]'
+                        : 'bg-[#0B1B48] hover:bg-[#1B3688] text-white'
+                    }`}
+                  >
+                    {plan.isFree ? 'Start Free' : `Get Started with ${plan.shortName}`}
+                  </Link>
                 </div>
-                <ul className="mt-4 space-y-2 text-xs text-[#334155] border-t border-[#DCE3F0] pt-4">
-                  {SUBSCRIPTION_PLANS.standard.features.map((f) => (
-                    <li key={f} className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
-                      <span>{f}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <Link
-                to="/auth?role=vendor"
-                className="mt-6 block text-center py-2.5 px-4 rounded-md bg-[#EEF2FA] hover:bg-[#DCE3F0] text-[#0B1B48] text-xs font-bold transition-colors"
-              >
-                Enlist as Independent Vendor
-              </Link>
-            </div>
-
-            <div className="bg-[#071336] text-white rounded-lg p-6 flex flex-col justify-between border-2 border-[#E8C547]">
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-display font-bold text-lg">{SUBSCRIPTION_PLANS.premium.name}</h3>
-                  <span className="px-2.5 py-0.5 rounded bg-[#E8C547] text-[#0B1B48] text-xs font-bold">Unlimited Listings</span>
-                </div>
-                <p className="text-xs text-slate-300 mt-1">{SUBSCRIPTION_PLANS.premium.tagline}</p>
-                <div className="mt-4 space-y-1.5 bg-[#0B1B48] border border-white/15 rounded-md p-3.5">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">Monthly</span>
-                    <span className="font-display font-extrabold text-lg text-[#E8C547] tabular-nums">
-                      {formatSubscriptionPrice('premium', 'monthly')}
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-2 border-t border-white/10 pt-1.5">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">Yearly</span>
-                    <span className="font-display font-bold text-sm text-white tabular-nums">
-                      {formatSubscriptionPrice('premium', 'yearly')}
-                    </span>
-                  </div>
-                </div>
-                <ul className="mt-4 space-y-2 text-xs text-slate-200 border-t border-white/15 pt-4">
-                  {SUBSCRIPTION_PLANS.premium.features.map((f) => (
-                    <li key={f} className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-[#E8C547] shrink-0" />
-                      <span>{f}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <Link
-                to="/auth?role=agency"
-                className="mt-6 block text-center py-2.5 px-4 rounded-md bg-[#E8C547] hover:bg-[#D9B330] text-[#0B1B48] text-xs font-bold transition-colors"
-              >
-                Get Started as Certified Agency
-              </Link>
-            </div>
+              );
+            })}
+          </div>
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-300">
+            <span>Listing boosts are billed separately by plan allowance (₦2,000 – ₦15,000).</span>
+            <Link to="/pricing" className="text-[#E8C547] font-bold hover:underline">
+              Compare packages &amp; boost matrix →
+            </Link>
           </div>
         </div>
       </motion.section>

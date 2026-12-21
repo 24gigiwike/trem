@@ -8,9 +8,10 @@ import { HomePage } from './pages/public/HomePage';
 import { ExplorePage } from './pages/public/ExplorePage';
 import { PropertyDetailPage } from './pages/public/PropertyDetailPage';
 import { AgenciesDirectoryPage, AgencyMicrositePage } from './pages/public/AgencyMicrositePage';
-import { HowItWorksPage, LegalTrustPage, PricingPage } from './pages/public/InfoPages';
+import { HowItWorksPage, HowToBecomeVerifiedPage, LegalTrustPage, PricingPage } from './pages/public/InfoPages';
 import { AuthGatewayPage } from './pages/auth/AuthGatewayPage';
 import { RegisterPage } from './pages/auth/RegisterPage';
+import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
 import { SeekerPortalPage } from './pages/seeker/SeekerPortalPage';
 import { VendorOverviewPage } from './pages/vendor/VendorOverviewPage';
 import { VendorPropertiesPage } from './pages/vendor/VendorPropertiesPage';
@@ -22,6 +23,7 @@ import {
   VendorKycPage,
   VendorLeadsPage,
   VendorSettingsPage,
+  VendorSupportPage,
 } from './pages/vendor/VendorOperationsPages';
 import { AdminConsolePage } from './pages/admin/AdminConsolePage';
 
@@ -190,6 +192,14 @@ function AppRoutes() {
           }
         />
         <Route
+          path="/vendors/:slug"
+          element={
+            <PublicShell>
+              <AgencyMicrositePage />
+            </PublicShell>
+          }
+        />
+        <Route
           path="/pricing"
           element={
             <PublicShell>
@@ -206,6 +216,14 @@ function AppRoutes() {
           }
         />
         <Route
+          path="/how-to-become-verified"
+          element={
+            <PublicShell>
+              <HowToBecomeVerifiedPage />
+            </PublicShell>
+          }
+        />
+        <Route
           path="/legal"
           element={
             <PublicShell>
@@ -214,38 +232,86 @@ function AppRoutes() {
           }
         />
         <Route
-          path="/seeker"
+          path="/account"
           element={
             <PublicShell>
               <RequireAuth>
-                <SeekerPortalPage />
+                <SeekerPortalPage initialTab="overview" />
               </RequireAuth>
             </PublicShell>
           }
         />
-        <Route path="/account" element={<Navigate to="/seeker" replace />} />
+        <Route
+          path="/account/profile"
+          element={
+            <PublicShell>
+              <RequireAuth>
+                <SeekerPortalPage initialTab="profile" />
+              </RequireAuth>
+            </PublicShell>
+          }
+        />
+        <Route
+          path="/account/saved-properties"
+          element={
+            <PublicShell>
+              <RequireAuth>
+                <SeekerPortalPage initialTab="saved" />
+              </RequireAuth>
+            </PublicShell>
+          }
+        />
+        <Route
+          path="/account/enquiries"
+          element={
+            <PublicShell>
+              <RequireAuth>
+                <SeekerPortalPage initialTab="enquiries" />
+              </RequireAuth>
+            </PublicShell>
+          }
+        />
+        <Route path="/seeker" element={<Navigate to="/account" replace />} />
 
         {/* Authentication & Onboarding Gateway */}
         <Route path="/auth" element={<AuthGatewayPage />} />
         <Route path="/login" element={<Navigate to="/auth?mode=login" replace />} />
-        <Route path="/signup" element={<Navigate to="/auth/register" replace />} />
+        <Route path="/register" element={<RegisterPage />} />
+        <Route path="/signup" element={<Navigate to="/register" replace />} />
         <Route path="/auth/register" element={<RegisterPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
 
         {/* Vendor & Agency Workspace */}
         <Route
-          path="/vendor"
+          path="/vendor/dashboard"
           element={
             <RequireVendor>
               <VendorOverviewPage />
             </RequireVendor>
           }
         />
-        <Route path="/vendor/dashboard" element={<Navigate to="/vendor" replace />} />
+        <Route path="/vendor" element={<Navigate to="/vendor/dashboard" replace />} />
         <Route
           path="/vendor/properties"
           element={
             <RequireVendor>
               <VendorPropertiesPage />
+            </RequireVendor>
+          }
+        />
+        <Route
+          path="/vendor/properties/new"
+          element={
+            <RequireVendor>
+              <AddPropertyWizardPage />
+            </RequireVendor>
+          }
+        />
+        <Route
+          path="/vendor/properties/:id/edit"
+          element={
+            <RequireVendor>
+              <AddPropertyWizardPage />
             </RequireVendor>
           }
         />
@@ -258,42 +324,54 @@ function AppRoutes() {
           }
         />
         <Route
-          path="/vendor/promote"
+          path="/vendor/promotions"
           element={
             <RequireVendor>
               <VendorPromotionPage />
             </RequireVendor>
           }
         />
+        <Route path="/vendor/promote" element={<Navigate to="/vendor/promotions" replace />} />
         <Route
-          path="/vendor/leads"
+          path="/vendor/enquiries"
           element={
             <RequireVendor>
               <VendorLeadsPage />
             </RequireVendor>
           }
         />
+        <Route path="/vendor/leads" element={<Navigate to="/vendor/enquiries" replace />} />
         <Route
-          path="/vendor/billing"
+          path="/vendor/subscription"
           element={
             <RequireVendor>
               <VendorBillingPage />
             </RequireVendor>
           }
         />
+        <Route path="/vendor/billing" element={<Navigate to="/vendor/subscription" replace />} />
         <Route
-          path="/vendor/kyc"
+          path="/vendor/verification"
           element={
             <RequireVendor>
               <VendorKycPage />
             </RequireVendor>
           }
         />
+        <Route path="/vendor/kyc" element={<Navigate to="/vendor/verification" replace />} />
         <Route
           path="/vendor/settings"
           element={
             <RequireVendor>
               <VendorSettingsPage />
+            </RequireVendor>
+          }
+        />
+        <Route
+          path="/vendor/support"
+          element={
+            <RequireVendor>
+              <VendorSupportPage />
             </RequireVendor>
           }
         />
@@ -307,7 +385,7 @@ function AppRoutes() {
         />
 
         {/* Platform Administration Console */}
-        <Route path="/admin" element={<AdminConsolePage />} />
+        <Route path="/admin/*" element={<AdminConsolePage />} />
 
         {/* Fallback */}
         <Route

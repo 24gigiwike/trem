@@ -1,555 +1,703 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, Building2, CheckCircle2, CreditCard, Lock, ShieldCheck, UploadCloud, UserCheck } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  CheckCircle2,
+  CreditCard,
+  ShieldCheck,
+  Sparkles,
+  UploadCloud,
+  UserCheck,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import {
-  BILLING_DURATIONS,
-  calculateSubscriptionQuote,
-  formatFixedUsd,
-  formatMoney,
-  formatSubscriptionPrice,
+  formatCurrencyNgn,
+  PLAN_ORDER,
   SUBSCRIPTION_PLANS,
 } from '../../shared/commercial';
-import { PortalShell } from '../../components/PortalShell';
+import { getAccountTypeLabel, type PaymentOrder, type PlanCode } from '../../shared/types';
+import { TremLogo } from '../../components/TremLogo';
+
+const STEPS = [
+  { num: 1, label: 'Welcome' },
+  { num: 2, label: 'Account' },
+  { num: 3, label: 'Profile' },
+  { num: 4, label: 'Package' },
+  { num: 5, label: 'Activation' },
+  { num: 6, label: 'Verification' },
+  { num: 7, label: 'Ready' },
+];
 
 export function VendorOnboardingPage() {
-  const { vendorProfile, refreshSession, apiFetch } = useApp();
+  const { user, vendorProfile, subscription, canApplyCompanyVerification, refreshSession, apiFetch } = useApp();
   const navigate = useNavigate();
 
-  const entityType: 'agency' | 'vendor' = vendorProfile?.entityType === 'vendor' ? 'vendor' : 'agency';
-  const [stage, setStage] = useState<1 | 2 | 3>(1);
+  const initialStep = Math.min(Math.max(vendorProfile?.onboardingStep || 1, 1), 7);
+  const [step, setStep] = useState(initialStep);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  // Step 3: Business profile
   const [businessName, setBusinessName] = useState(vendorProfile?.businessName || '');
-  const [representativeName, setRepresentativeName] = useState(vendorProfile?.representativeName || '');
+  const [bio, setBio] = useState(vendorProfile?.bio || '');
+  const [businessEmail, setBusinessEmail] = useState(vendorProfile?.businessEmail || user?.email || '');
+  const [businessPhone, setBusinessPhone] = useState(vendorProfile?.businessPhone || user?.phone || '');
   const [address, setAddress] = useState(vendorProfile?.address || '');
   const [city, setCity] = useState(vendorProfile?.city || 'Lagos');
-  const [state, setState] = useState(vendorProfile?.state || 'Lagos');
+  const [stateName, setStateName] = useState(vendorProfile?.state || 'Lagos');
   const [country, setCountry] = useState(vendorProfile?.country || 'Nigeria');
+  const [logoUrl, setLogoUrl] = useState(vendorProfile?.logoUrl || '');
+  const [uploadingLogo, setUploadingLogo] = useState(false);
 
-  const [planCode, setPlanCode] = useState<'standard' | 'premium'>(entityType === 'agency' ? 'premium' : 'standard');
-  const [billingMonths, setBillingMonths] = useState<1 | 3 | 6 | 12>(12);
-  const [paymentMethod, setPaymentMethod] = useState<'card' | 'bank_transfer'>('card');
+  // Step 4 & 5: Package selection + test checkout
+  const [selectedPlan, setSelectedPlan] = useState<PlanCode>(subscription?.planCode || 'basic');
+  const [pendingOrder, setPendingOrder] = useState<PaymentOrder | null>(null);
 
-  const [orderRef, setOrderRef] = useState('');
-  const [processing, setProcessing] = useState(false);
-  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!vendorProfile) return;
+    if (vendorProfile.onboardingStep && vendorProfile.onboardingStep > step) {
+      setStep(Math.min(vendorProfile.onboardingStep, 7));
+    }
+    setBusinessName((prev) => prev || vendorProfile.businessName || '');
+    setBio((prev) => prev || vendorProfile.bio || '');
+    setBusinessEmail((prev) => prev || vendorProfile.businessEmail || user?.email || '');
+    setBusinessPhone((prev) => prev || vendorProfile.businessPhone || user?.phone || '');
+    setAddress((prev) => prev || vendorProfile.address || '');
+    setCity((prev) => prev || vendorProfile.city || 'Lagos');
+    setStateName((prev) => prev || vendorProfile.state || 'Lagos');
+    setCountry((prev) => prev || vendorProfile.country || 'Nigeria');
+    setLogoUrl((prev) => prev || vendorProfile.logoUrl || '');
+  }, [vendorProfile?.id]);
 
-  // Step 3 KYC state
-  const [rcNumber, setRcNumber] = useState(vendorProfile?.rcNumber || '');
-  const [tinNumber, setTinNumber] = useState(vendorProfile?.tinNumber || '');
-  const [scumlNumber, setScumlNumber] = useState(vendorProfile?.scumlNumber || '');
-  const [idType, setIdType] = useState('National ID (NIN Slip)');
-  const [uploadedDocs, setUploadedDocs] = useState<Array<{ id: string; docType: 'representative_id' | 'cac_cert' | 'scuml_cert'; docLabel: string; fileName: string; fileUrl: string }>>([]);
-  const [kycSubmitted, setKycSubmitted] = useState(false);
+  const persistStep = async (nextStep: number, extra: Record<string, unknown> = {}) => {
+    await apiFetch('/api/vendor/profile', {
+      method: 'PATCH',
+      body: JSON.stringify({ onboardingStep: nextStep, ...extra }),
+    });
+    setStep(nextStep);
+    await refreshSession();
+  };
 
-  const quote = calculateSubscriptionQuote(planCode, billingMonths);
-
-  const handleStage1Continue = async (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    setProcessing(true);
+    if (!businessName.trim()) {
+      setError('Please enter your display or company name.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const payload: Record<string, unknown> = {
+        bio: bio.trim(),
+        businessEmail: businessEmail.trim(),
+        businessPhone: businessPhone.trim(),
+        city: city.trim(),
+        state: stateName.trim(),
+        country: country.trim() || 'Nigeria',
+        logoUrl: logoUrl.trim(),
+        onboardingStep: 4,
+      };
+      if (!vendorProfile?.companyLocked) {
+        payload.businessName = businessName.trim();
+        payload.address = address.trim();
+      }
+      await apiFetch('/api/vendor/profile', {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      await refreshSession();
+      setStep(4);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save business profile.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingLogo(true);
+    setError('');
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      const res = await apiFetch<{ url: string }>('/api/uploads', {
+        method: 'POST',
+        body: form,
+      });
+      if (res.url) setLogoUrl(res.url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to upload logo image.');
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  const handleActivateBasic = async () => {
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      await apiFetch('/api/billing/activate-free-basic', { method: 'POST' });
+      await persistStep(6);
+      setNotice('Founding Vendor Program (FREE) activated — up to 3 active listings unlocked.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to activate Basic plan.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCreatePaidOrder = async () => {
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await apiFetch<{ order: PaymentOrder }>('/api/billing/orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          orderType: 'subscription',
+          planCode: selectedPlan,
+          billingMonths: 1,
+          paymentMethod: 'test_sandbox',
+          idempotencyKey: `onb-${selectedPlan}-${Date.now()}`,
+        }),
+      });
+      setPendingOrder(res.order);
+      setNotice(`Test checkout order ${res.order.reference} created. Confirm below to activate your sandbox subscription.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to initiate subscription order.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmTestPayment = async () => {
+    if (!pendingOrder) return;
+    setSaving(true);
+    setError('');
+    try {
+      await apiFetch(`/api/billing/sandbox-confirm/${pendingOrder.reference}`, { method: 'POST' });
+      setPendingOrder(null);
+      await persistStep(6);
+      setNotice(`${SUBSCRIPTION_PLANS[selectedPlan].name} activated via Test Checkout.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to confirm test checkout.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleFinish = async (target: string) => {
+    setSaving(true);
     setError('');
     try {
       await apiFetch('/api/vendor/profile', {
         method: 'PATCH',
-        body: JSON.stringify({
-          businessName: businessName.trim(),
-          representativeName: representativeName.trim(),
-          address: address.trim(),
-          city: city.trim(),
-          state: state.trim(),
-          country: country.trim() || 'Nigeria',
-        }),
+        body: JSON.stringify({ onboardingStep: 7, onboardingCompleted: true }),
       });
       await refreshSession();
-      setStage(2);
+      navigate(target);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save vendor details.');
-    } finally {
-      setProcessing(false);
+      setError(err instanceof Error ? err.message : 'Unable to finish onboarding.');
+      setSaving(false);
     }
   };
 
-  const handleCheckout = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setProcessing(true);
-    setError('');
-    try {
-      const idempotencyKey = `sub_${crypto.randomUUID()}`;
-      const { order } = await apiFetch<{ order: { reference: string } }>('/api/billing/orders', {
-        method: 'POST',
-        body: JSON.stringify({
-          orderType: 'subscription',
-          planCode,
-          billingMonths,
-          paymentMethod,
-          idempotencyKey,
-        }),
-      });
-      await apiFetch(`/api/billing/sandbox-confirm/${order.reference}`, { method: 'POST' });
-      await refreshSession();
-      setOrderRef(order.reference);
-      setStage(3);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Checkout verification failed.');
-    } finally {
-      setProcessing(false);
-    }
-  };
-
-  const handleDocUpload = async (
-    e: React.ChangeEvent<HTMLInputElement>,
-    docType: 'representative_id' | 'cac_cert' | 'scuml_cert',
-    docLabel: string
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setProcessing(true);
-    setError('');
-    try {
-      const reader = new FileReader();
-      const base64: string = await new Promise((resolve, reject) => {
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(new Error('Failed to read file'));
-        reader.readAsDataURL(file);
-      });
-      const res = await apiFetch<{
-        document: { id: string; docType: 'representative_id' | 'cac_cert' | 'scuml_cert'; docLabel: string; fileName: string; fileUrl: string };
-      }>('/api/vendor/kyc/upload', {
-        method: 'POST',
-        body: JSON.stringify({
-          docType,
-          docLabel,
-          fileName: file.name,
-          mimeType: file.type,
-          dataBase64: base64,
-        }),
-      });
-      setUploadedDocs((prev) => [...prev, res.document]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'File upload failed.');
-    } finally {
-      setProcessing(false);
-    }
-  };
-
-  const handleSubmitKyc = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setProcessing(true);
-    setError('');
-    try {
-      await apiFetch('/api/vendor/kyc', {
-        method: 'POST',
-        body: JSON.stringify({
-          rcNumber: rcNumber.trim(),
-          tinNumber: tinNumber.trim(),
-          scumlNumber: scumlNumber.trim(),
-          documents: [],
-        }),
-      });
-      await refreshSession();
-      setKycSubmitted(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'KYC submission failed.');
-    } finally {
-      setProcessing(false);
-    }
-  };
+  const plan = SUBSCRIPTION_PLANS[selectedPlan];
 
   return (
-    <PortalShell title="Vendor Onboarding">
-      <div className="space-y-6">
-        {/* Stepper */}
-        <div className="bg-white rounded-lg border border-[#DCE3F0] p-5 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Institutional Vendor Enlistment</span>
-            <h1 className="font-display font-extrabold text-2xl text-[#0B1B48]">
-              {stage === 1
-                ? 'Step 1: Plan & Profile Registration'
-                : stage === 2
-                ? 'Step 2: Subscription Checkout & Duration'
-                : 'Step 3: Payment Confirmed & KYC Accreditation'}
-            </h1>
-          </div>
+    <div className="min-h-screen bg-[#F4F6FA] text-[#0B1B48] flex flex-col">
+      <header className="h-16 bg-white border-b border-[#DCE3F0] px-4 sm:px-8 flex items-center justify-between">
+        <Link to="/">
+          <TremLogo subtitle="Vendor Onboarding" />
+        </Link>
+        <div className="flex items-center gap-3 text-xs">
+          <span className="hidden sm:inline text-[#5A6782]">
+            {user?.firstName} {user?.lastName} ({user ? getAccountTypeLabel(user.role) : ''})
+          </span>
+          <Link to="/vendor/dashboard" className="px-3 py-1.5 rounded-md border border-[#DCE3F0] font-bold hover:bg-[#F4F6FA]">
+            Go to Workspace
+          </Link>
+        </div>
+      </header>
 
-          <div className="flex items-center gap-2 text-xs font-bold">
-            {[
-              { n: 1, label: '1. Plan & Register' },
-              { n: 2, label: '2. Checkout' },
-              { n: 3, label: '3. Verification' },
-            ].map((s) => (
-              <button
-                key={s.n}
-                type="button"
-                onClick={() => setStage(s.n as 1 | 2 | 3)}
-                className={`px-3 py-1.5 rounded-md border ${
-                  stage === s.n
-                    ? 'bg-[#0B1B48] text-white border-[#0B1B48]'
-                    : stage > s.n
-                    ? 'bg-[#DCFCE7] text-[#15803D] border-[#16A34A]/30'
-                    : 'bg-[#F4F6FA] text-[#5A6782] border-[#DCE3F0]'
-                }`}
-              >
-                {s.label}
-              </button>
-            ))}
+      <main className="flex-1 max-w-[920px] w-full mx-auto px-4 py-8 sm:py-10 space-y-6">
+        {/* Stepper */}
+        <div className="bg-white rounded-lg border border-[#DCE3F0] p-4 overflow-x-auto">
+          <div className="flex items-center justify-between min-w-[600px] gap-2">
+            {STEPS.map((s) => {
+              const active = step === s.num;
+              const done = step > s.num;
+              return (
+                <button
+                  key={s.num}
+                  type="button"
+                  onClick={() => (s.num <= Math.max(step, vendorProfile?.onboardingStep || 1) ? setStep(s.num) : undefined)}
+                  className={`flex items-center gap-2 text-xs font-bold whitespace-nowrap ${
+                    active ? 'text-[#0B1B48]' : done ? 'text-[#16A34A]' : 'text-[#94A3B8]'
+                  }`}
+                >
+                  <span
+                    className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold ${
+                      active
+                        ? 'bg-[#0B1B48] text-white'
+                        : done
+                        ? 'bg-[#DCFCE7] text-[#15803D]'
+                        : 'bg-[#F4F6FA] text-[#94A3B8] border border-[#DCE3F0]'
+                    }`}
+                  >
+                    {done ? '✓' : s.num}
+                  </span>
+                  <span>{s.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* STAGE 1 */}
-        {stage === 1 && (
-          <form onSubmit={handleStage1Continue} className="space-y-6">
-            <div className="bg-white rounded-lg border border-[#DCE3F0] p-6 space-y-5">
-              <h2 className="font-display font-bold text-lg text-[#0B1B48]">Business Account Details</h2>
-              <div className="p-4 rounded-md border border-[#DCE3F0] bg-[#EEF2FA] flex items-center gap-3">
-                {entityType === 'agency' ? (
-                  <Building2 className="w-5 h-5 text-[#1B3688] shrink-0" />
-                ) : (
-                  <UserCheck className="w-5 h-5 text-[#1B3688] shrink-0" />
-                )}
-                <div>
-                  <div className="font-display font-bold text-sm text-[#0B1B48]">
-                    {entityType === 'agency' ? 'Real Estate Agency Account' : 'Individual Vendor Account'}
-                  </div>
-                  <p className="text-xs text-[#5A6782]">
-                    {entityType === 'agency'
-                      ? 'For registered corporate brokerages and development groups.'
-                      : 'For independent property owners, solo realtors, and private landlords.'}
-                  </p>
+        {error && <div className="p-3 rounded-md bg-red-50 border border-red-200 text-xs font-bold text-red-700">{error}</div>}
+        {notice && <div className="p-3 rounded-md bg-[#DCFCE7] border border-[#BBF7D0] text-xs font-bold text-[#15803D]">{notice}</div>}
+
+        <div className="bg-white rounded-lg border border-[#DCE3F0] p-6 sm:p-8 space-y-6">
+          {/* STEP 1: WELCOME */}
+          {step === 1 && (
+            <div className="space-y-5">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#EEF2FA] text-[#1B3688] text-[11px] font-bold uppercase tracking-wider">
+                <Sparkles className="w-3.5 h-3.5" />
+                Step 1 of 7 · Welcome to TREMP
+              </span>
+              <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-[#0B1B48]">
+                Set up your {user ? getAccountTypeLabel(user.role) : 'Vendor'} workspace
+              </h1>
+              <p className="text-sm text-[#5A6782] leading-relaxed max-w-2xl">
+                We will walk you through confirming your account details, completing your vendor profile, selecting a package (starting with the FREE Founding Vendor Program), and optionally preparing your account for Verified Agent status.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="p-4 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]">
+                  <Building2 className="w-5 h-5 text-[#1B3688] mb-2" />
+                  <div className="font-bold text-[#0B1B48]">Resumable Setup</div>
+                  <p className="text-[#5A6782] mt-1">Your progress saves automatically at every step.</p>
+                </div>
+                <div className="p-4 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]">
+                  <CreditCard className="w-5 h-5 text-[#1B3688] mb-2" />
+                  <div className="font-bold text-[#0B1B48]">Start Free Today</div>
+                  <p className="text-[#5A6782] mt-1">Founding Vendor Program offers 3 active listings at ₦0.</p>
+                </div>
+                <div className="p-4 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]">
+                  <ShieldCheck className="w-5 h-5 text-[#16A34A] mb-2" />
+                  <div className="font-bold text-[#0B1B48]">Manual Trust Review</div>
+                  <p className="text-[#5A6782] mt-1">Companies can apply for the Verified Agent badge after setup.</p>
                 </div>
               </div>
+              <div className="flex justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={() => persistStep(2)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-[#0B1B48] hover:bg-[#1B3688] text-white text-xs font-bold"
+                >
+                  <span>Continue</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-                <div>
-                  <label className="block text-xs font-bold mb-1">Business / Agency Legal Name *</label>
+          {/* STEP 2: ACCOUNT INFO */}
+          {step === 2 && (
+            <div className="space-y-5">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Step 2 of 7 · Account Confirmation</span>
+                <h2 className="font-display font-extrabold text-2xl text-[#0B1B48] mt-1">Confirm your account information</h2>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                <div className="p-4 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]">
+                  <div className="text-[11px] font-bold uppercase text-[#5A6782]">Full Name</div>
+                  <div className="font-bold text-[#0B1B48] mt-1">{user?.firstName} {user?.lastName}</div>
+                </div>
+                <div className="p-4 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]">
+                  <div className="text-[11px] font-bold uppercase text-[#5A6782]">Account Type</div>
+                  <div className="font-bold text-[#1B3688] mt-1">{user ? getAccountTypeLabel(user.role) : 'Vendor'}</div>
+                </div>
+                <div className="p-4 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]">
+                  <div className="text-[11px] font-bold uppercase text-[#5A6782]">Email Address</div>
+                  <div className="font-semibold text-[#0B1B48] mt-1">{user?.email}</div>
+                </div>
+                <div className="p-4 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]">
+                  <div className="text-[11px] font-bold uppercase text-[#5A6782]">Phone Number</div>
+                  <div className="font-semibold text-[#0B1B48] mt-1">{user?.phone || 'Not provided yet'}</div>
+                </div>
+              </div>
+              <p className="text-xs text-[#5A6782]">
+                Need to update your personal details or switch from Owner to Estate Agent / Developer? You can do that anytime inside{' '}
+                <Link to="/account/profile" className="text-[#1B3688] font-bold hover:underline">My Profile</Link>.
+              </p>
+              <div className="flex items-center justify-between pt-2">
+                <button type="button" onClick={() => setStep(1)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-[#DCE3F0] text-xs font-bold">
+                  <ArrowLeft className="w-4 h-4" /> Back
+                </button>
+                <button type="button" onClick={() => persistStep(3)} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold">
+                  <span>Continue to Business Profile</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 3: BUSINESS PROFILE */}
+          {step === 3 && (
+            <form onSubmit={handleSaveProfile} className="space-y-5">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Step 3 of 7 · Vendor Profile</span>
+                <h2 className="font-display font-extrabold text-2xl text-[#0B1B48] mt-1">Complete your business profile</h2>
+                <p className="text-xs text-[#5A6782] mt-1">
+                  If you plan to apply for Verified Agent status, ensure your company name matches your CAC Certificate of Incorporation and include your full street address (house/suite/shop number &amp; street name).
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold mb-1">Business / Display Name *</label>
                   <input
                     type="text"
                     required
+                    disabled={Boolean(vendorProfile?.companyLocked)}
                     value={businessName}
                     onChange={(e) => setBusinessName(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm disabled:opacity-60"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold mb-1">Business Email</label>
+                  <input
+                    type="email"
+                    value={businessEmail}
+                    onChange={(e) => setBusinessEmail(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">Full Legal Representative Name *</label>
+                  <label className="block text-xs font-bold mb-1">Business Phone / WhatsApp</label>
                   <input
-                    type="text"
-                    required
-                    value={representativeName}
-                    onChange={(e) => setRepresentativeName(e.target.value)}
+                    type="tel"
+                    value={businessPhone}
+                    onChange={(e) => setBusinessPhone(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">Office / Street Address *</label>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold mb-1">Full Business Address (House/Suite/Shop No. &amp; Street)</label>
                   <input
                     type="text"
-                    required
+                    disabled={Boolean(vendorProfile?.companyLocked)}
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
+                    placeholder="e.g. Suite 14, Plot 22 Admiralty Way, Lekki Phase 1"
+                    className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm disabled:opacity-60"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold mb-1">City</label>
+                  <input type="text" value={city} onChange={(e) => setCity(e.target.value)} className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold mb-1">State / Region</label>
+                  <input type="text" value={stateName} onChange={(e) => setStateName(e.target.value)} className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold mb-1">Country</label>
+                  <input type="text" value={country} onChange={(e) => setCountry(e.target.value)} className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold mb-1">Logo Upload (Optional)</label>
+                  <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-md border border-dashed border-[#94A3B8] bg-[#F4F6FA] text-xs font-semibold cursor-pointer hover:bg-[#EEF2FA]">
+                    <UploadCloud className="w-4 h-4 text-[#1B3688]" />
+                    <span>{uploadingLogo ? 'Uploading...' : logoUrl ? 'Replace Logo' : 'Upload Image'}</span>
+                    <input type="file" accept="image/*" className="hidden" onChange={handleLogoUpload} />
+                  </label>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold mb-1">Short Description</label>
+                  <textarea
+                    rows={3}
+                    value={bio}
+                    onChange={(e) => setBio(e.target.value)}
+                    placeholder="Briefly describe your properties, markets served, or specialties..."
                     className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                   />
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="block text-xs font-bold mb-1">City *</label>
-                    <input type="text" required value={city} onChange={(e) => setCity(e.target.value)} className="w-full px-3 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold mb-1">State *</label>
-                    <input type="text" required value={state} onChange={(e) => setState(e.target.value)} className="w-full px-3 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold mb-1">Country *</label>
-                    <input type="text" required value={country} onChange={(e) => setCountry(e.target.value)} className="w-full px-3 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Plan Selection */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              {(['standard', 'premium'] as const).map((code) => {
-                const p = SUBSCRIPTION_PLANS[code];
-                const selected = planCode === code;
-                return (
-                  <div
-                    key={code}
-                    onClick={() => setPlanCode(code)}
-                    className={`cursor-pointer rounded-lg p-6 transition-all ${
-                      selected
-                        ? 'bg-[#0B1B48] text-white border-2 border-[#E8C547]'
-                        : 'bg-white text-[#0B1B48] border border-[#DCE3F0]'
-                    }`}
-                  >
-                    <div className="text-xs font-bold uppercase tracking-wider opacity-80">{p.audience}</div>
-                    <h3 className="font-display font-extrabold text-xl mt-1">{p.name}</h3>
-                    <div
-                      className={`mt-4 rounded-md p-3 space-y-1.5 border ${
-                        selected ? 'bg-[#071336] border-white/15' : 'bg-[#F4F6FA] border-[#DCE3F0]'
-                      }`}
-                    >
-                      <div className="flex items-baseline justify-between gap-2 text-xs">
-                        <span className={selected ? 'text-slate-300 font-semibold' : 'text-[#5A6782] font-semibold'}>Monthly</span>
-                        <span className={`font-display font-extrabold text-base tabular-nums ${selected ? 'text-[#E8C547]' : 'text-[#0B1B48]'}`}>
-                          {formatSubscriptionPrice(code, 'monthly')}
-                        </span>
-                      </div>
-                      <div className={`flex items-baseline justify-between gap-2 text-xs pt-1.5 border-t ${selected ? 'border-white/10' : 'border-[#DCE3F0]'}`}>
-                        <span className={selected ? 'text-slate-300 font-semibold' : 'text-[#5A6782] font-semibold'}>Yearly</span>
-                        <span className={`font-display font-bold text-sm tabular-nums ${selected ? 'text-white' : 'text-[#1B3688]'}`}>
-                          {formatSubscriptionPrice(code, 'yearly')}
-                        </span>
-                      </div>
-                    </div>
-                    <ul className="mt-4 space-y-2 text-xs">
-                      {p.features.map((f) => (
-                        <li key={f} className="flex items-center gap-2">
-                          <CheckCircle2 className={`w-4 h-4 shrink-0 ${selected ? 'text-[#E8C547]' : 'text-[#16A34A]'}`} />
-                          <span>{f}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                );
-              })}
-            </div>
-
-            {error && <p className="text-xs font-bold text-red-600">{error}</p>}
-
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={processing}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-md bg-[#E8C547] hover:bg-[#D9B330] text-[#0B1B48] text-xs font-bold"
-              >
-                <span>Continue to Checkout</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </form>
-        )}
-
-        {/* STAGE 2 */}
-        {stage === 2 && (
-          <form onSubmit={handleCheckout} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-8 space-y-6">
-              <div className="bg-white rounded-lg border border-[#DCE3F0] p-6 space-y-4">
-                <h2 className="font-display font-bold text-lg text-[#0B1B48]">Select Billing Duration</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {BILLING_DURATIONS.map((dur) => {
-                    const q = calculateSubscriptionQuote(planCode, dur.months);
-                    const active = billingMonths === dur.months;
-                    return (
-                      <button
-                        key={dur.months}
-                        type="button"
-                        onClick={() => setBillingMonths(dur.months)}
-                        className={`text-left p-4 rounded-md border-2 transition-all ${
-                          active ? 'bg-[#0B1B48] text-white border-[#E8C547]' : 'bg-[#F4F6FA] text-[#0B1B48] border-[#DCE3F0]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between text-xs font-bold">
-                          <span>{dur.label}</span>
-                          <span className={`text-[10px] uppercase tracking-wider ${active ? 'text-[#E8C547]' : 'text-[#5A6782]'}`}>
-                            {dur.shortLabel}
-                          </span>
-                        </div>
-                        <div className={`mt-2 font-display font-extrabold text-lg tabular-nums ${active ? 'text-[#E8C547]' : 'text-[#0B1B48]'}`}>
-                          {formatSubscriptionPrice(planCode, dur.cycle)}
-                        </div>
-                        <div className={`text-[11px] mt-0.5 ${active ? 'text-slate-300' : 'text-[#5A6782]'}`}>
-                          Plus 7.5% Federal VAT at checkout
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
               </div>
 
-              <div className="bg-white rounded-lg border border-[#DCE3F0] p-6 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="font-display font-bold text-lg text-[#0B1B48]">Payment Method (Test Checkout)</h2>
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#16A34A]">
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>Server-Verified Order</span>
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  {[
-                    { key: 'card', label: 'Debit / Credit Cards' },
-                    { key: 'bank_transfer', label: 'Nigerian Bank Transfer' },
-                  ].map((m) => (
-                    <button
-                      key={m.key}
-                      type="button"
-                      onClick={() => setPaymentMethod(m.key as typeof paymentMethod)}
-                      className={`py-2.5 px-3 rounded-md text-xs font-bold border ${
-                        paymentMethod === m.key ? 'bg-[#0B1B48] text-white border-[#0B1B48]' : 'bg-[#F4F6FA] text-[#334155] border-[#DCE3F0]'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="p-4 rounded-md bg-[#EEF2FA] text-xs text-[#334155]">
-                  Sandbox Billing: Submitting records and verifies this order in Nigerian Naira (₦) on your account. No live card charge occurs.
-                </div>
+              <div className="flex items-center justify-between pt-2">
+                <button type="button" onClick={() => setStep(2)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-[#DCE3F0] text-xs font-bold">
+                  <ArrowLeft className="w-4 h-4" /> Back
+                </button>
+                <button type="submit" disabled={saving} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold disabled:opacity-60">
+                  <span>{saving ? 'Saving...' : 'Save & Choose Package'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
               </div>
-            </div>
+            </form>
+          )}
 
-            <aside className="lg:col-span-4 bg-white rounded-lg border border-[#DCE3F0] p-6 space-y-4">
-              <h3 className="font-display font-bold text-lg text-[#0B1B48]">Order Summary</h3>
-              <div className="p-4 rounded-md bg-[#0B1B48] text-white space-y-1">
-                <div className="text-[10px] font-bold uppercase text-[#E8C547]">Subscribed Tier</div>
-                <div className="font-display font-bold text-base">{quote.plan.name}</div>
-                <div className="text-xs text-slate-300">
-                  {quote.duration.label} · {formatSubscriptionPrice(planCode, quote.duration.cycle)}
-                </div>
-              </div>
-
-              <div className="space-y-2 text-xs border-b border-[#DCE3F0] pb-3">
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#5A6782]">Subscription Fee ({quote.duration.label})</span>
-                  <span className="font-bold tabular-nums">
-                    {formatMoney(quote.netNgn)} / {formatFixedUsd(quote.netUsd)}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#5A6782]">Federal VAT (7.5%)</span>
-                  <span className="font-bold tabular-nums">{formatMoney(quote.vatNgn)}</span>
-                </div>
-              </div>
-
+          {/* STEP 4: CHOOSE PACKAGE */}
+          {step === 4 && (
+            <div className="space-y-5">
               <div>
-                <div className="text-[10px] font-bold uppercase text-[#5A6782]">Total Payable (Settled in NGN)</div>
-                <div className="font-display font-extrabold text-3xl text-[#0B1B48] tabular-nums mt-0.5">
-                  {formatMoney(quote.totalNgn)}
-                </div>
-                <div className="text-xs font-medium text-[#5A6782] mt-0.5 tabular-nums">
-                  Package rate: {formatSubscriptionPrice(planCode, quote.duration.cycle)}
-                </div>
-              </div>
-
-              {error && <p className="text-xs font-bold text-red-600">{error}</p>}
-
-              <button
-                type="submit"
-                disabled={processing}
-                className="w-full py-3 rounded-md bg-[#E8C547] hover:bg-[#D9B330] text-[#0B1B48] text-xs font-bold flex items-center justify-center gap-2"
-              >
-                <CreditCard className="w-4 h-4" />
-                <span>{processing ? 'Verifying Order...' : `Pay ₦${quote.totalNgn.toLocaleString()} & Continue`}</span>
-              </button>
-            </aside>
-          </form>
-        )}
-
-        {/* STAGE 3 */}
-        {stage === 3 && (
-          <div className="space-y-6">
-            {orderRef && (
-              <div className="bg-[#071336] text-white rounded-lg p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <span className="px-2.5 py-0.5 rounded bg-[#E8C547] text-[#0B1B48] text-[10px] font-bold uppercase">
-                    Payment Verified ({orderRef})
-                  </span>
-                  <h2 className="font-display font-extrabold text-2xl mt-2">Congratulations! Subscription Activated.</h2>
-                  <p className="text-xs text-slate-300 mt-1">Complete your CAC & SCUML KYC accreditation below to unlock property publishing.</p>
-                </div>
-                <Link to="/vendor/add" className="px-5 py-2.5 rounded-md bg-[#E8C547] text-[#0B1B48] text-xs font-bold whitespace-nowrap">
-                  Draft a Property Now
-                </Link>
-              </div>
-            )}
-
-            <form onSubmit={handleSubmitKyc} className="bg-white rounded-lg border border-[#DCE3F0] p-6 space-y-5">
-              <div className="flex items-center gap-2 font-display font-bold text-lg text-[#0B1B48]">
-                <ShieldCheck className="w-5 h-5 text-[#1B3688]" />
-                <span>Official Compliance Hub — Upload KYC & CAC Credentials</span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-bold mb-1">CAC Registration Number (RC / BN)</label>
-                  <input type="text" value={rcNumber} onChange={(e) => setRcNumber(e.target.value)} placeholder="RC 1498203" className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">Federal Tax ID (TIN / JTB)</label>
-                  <input type="text" value={tinNumber} onChange={(e) => setTinNumber(e.target.value)} placeholder="TIN-2940294-0001" className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">SCUML / REDAN Certificate No</label>
-                  <input type="text" value={scumlNumber} onChange={(e) => setScumlNumber(e.target.value)} placeholder="SCUML/RN-0428" className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
-                </div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Step 4 of 7 · Vendor Packages</span>
+                <h2 className="font-display font-extrabold text-2xl text-[#0B1B48] mt-1">Select your listing package</h2>
+                <p className="text-xs text-[#5A6782] mt-1">
+                  Listing boosts are billed separately and depend on your active package allowance.
+                </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-bold mb-2">Designated Representative ID</label>
-                  <select value={idType} onChange={(e) => setIdType(e.target.value)} className="w-full mb-2 px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-xs">
-                    <option>National ID (NIN Slip)</option>
-                    <option>Driver&apos;s License</option>
-                    <option>International Passport</option>
-                  </select>
-                  <label className="flex items-center justify-center gap-2 p-3 rounded-md border border-dashed border-[#1B3688]/40 bg-[#F4F6FA] cursor-pointer text-xs font-bold text-[#1B3688]">
-                    <UploadCloud className="w-4 h-4" />
-                    <span>Upload ID File</span>
-                    <input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(e) => handleDocUpload(e, 'representative_id', idType)} className="hidden" />
-                  </label>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold mb-2">CAC Certificate</label>
-                  <label className="flex items-center justify-center gap-2 p-5 rounded-md border border-dashed border-[#1B3688]/40 bg-[#F4F6FA] cursor-pointer text-xs font-bold text-[#1B3688]">
-                    <UploadCloud className="w-4 h-4" />
-                    <span>Upload CAC Document</span>
-                    <input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(e) => handleDocUpload(e, 'cac_cert', 'CAC Certificate')} className="hidden" />
-                  </label>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold mb-2">SCUML / REDAN License</label>
-                  <label className="flex items-center justify-center gap-2 p-5 rounded-md border border-dashed border-[#1B3688]/40 bg-[#F4F6FA] cursor-pointer text-xs font-bold text-[#1B3688]">
-                    <UploadCloud className="w-4 h-4" />
-                    <span>Upload SCUML Certificate</span>
-                    <input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(e) => handleDocUpload(e, 'scuml_cert', 'SCUML Compliance')} className="hidden" />
-                  </label>
-                </div>
+                {PLAN_ORDER.map((code) => {
+                  const p = SUBSCRIPTION_PLANS[code];
+                  const selected = selectedPlan === code;
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => {
+                        setSelectedPlan(code);
+                        setPendingOrder(null);
+                      }}
+                      className={`text-left p-5 rounded-lg border-2 transition-colors flex flex-col justify-between ${
+                        selected ? 'border-[#0B1B48] bg-[#EEF2FA]/50' : 'border-[#DCE3F0] bg-white hover:border-[#94A3B8]'
+                      }`}
+                    >
+                      <div>
+                        <span className="inline-block px-2 py-0.5 rounded bg-[#E8C547]/40 text-[#0B1B48] text-[10px] font-bold uppercase mb-2">
+                          {p.isFree ? 'Free Launch Tier' : p.popular ? 'Most Popular' : 'Agency & Developer'}
+                        </span>
+                        <h3 className="font-display font-bold text-base text-[#0B1B48]">{p.name}</h3>
+                        <div className="font-display font-extrabold text-2xl text-[#0B1B48] mt-2 tabular-nums">
+                          {p.isFree ? 'FREE' : formatCurrencyNgn(p.monthlyPriceNgn)}
+                          {!p.isFree && <span className="text-xs font-medium text-[#5A6782]"> / mo</span>}
+                        </div>
+                        <p className="text-[11px] text-[#5A6782] mt-1">
+                          {p.maxListings === null ? 'Unlimited listings' : `Up to ${p.maxListings} listings`} · Up to {p.maxBoostedListings} boosted
+                        </p>
+                        <ul className="mt-3 space-y-1.5 text-[11px] text-[#334155] border-t border-[#DCE3F0] pt-3">
+                          {p.features.map((f) => (
+                            <li key={f} className="flex items-start gap-1.5">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0 mt-0.5" />
+                              <span>{f}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div className={`mt-4 text-xs font-bold ${selected ? 'text-[#1B3688]' : 'text-[#5A6782]'}`}>
+                        {selected ? 'Selected Package' : 'Select'}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
 
-              {uploadedDocs.length > 0 && (
-                <div className="space-y-1.5 text-xs">
-                  <span className="font-bold text-[#0B1B48]">Attached Compliance Files:</span>
-                  {uploadedDocs.map((d, idx) => (
-                    <div key={idx} className="flex items-center gap-2 text-[#16A34A] font-semibold">
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>{d.docLabel} — {d.fileName}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <div className="flex items-center justify-between pt-2">
+                <button type="button" onClick={() => setStep(3)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-[#DCE3F0] text-xs font-bold">
+                  <ArrowLeft className="w-4 h-4" /> Back
+                </button>
+                <button type="button" onClick={() => persistStep(5)} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold">
+                  <span>Continue to Activation</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
 
-              {kycSubmitted ? (
-                <div className="p-4 rounded-md bg-[#FEF9C3] border border-[#E8C547] text-[#0B1B48] text-xs font-bold flex flex-wrap items-center justify-between gap-3">
-                  <span>Documents submitted and set to Pending Verification for compliance review.</span>
-                  <button type="button" onClick={() => navigate('/vendor')} className="px-4 py-2 rounded-md bg-[#0B1B48] text-white">
-                    Go to Vendor Dashboard
+          {/* STEP 5: ACTIVATION / TEST CHECKOUT */}
+          {step === 5 && (
+            <div className="space-y-5">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Step 5 of 7 · Package Activation</span>
+                <h2 className="font-display font-extrabold text-2xl text-[#0B1B48] mt-1">
+                  {plan.isFree ? 'Activate your FREE Founding Vendor Program' : `Test Checkout: ${plan.name}`}
+                </h2>
+              </div>
+
+              <div className="p-5 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <div className="text-xs font-bold uppercase text-[#5A6782]">{plan.name}</div>
+                  <div className="font-display font-extrabold text-2xl text-[#0B1B48] mt-1 tabular-nums">
+                    {plan.isFree ? '₦0 (FREE)' : `${formatCurrencyNgn(plan.monthlyPriceNgn)} / month`}
+                  </div>
+                  <div className="text-xs text-[#5A6782] mt-1">
+                    {plan.maxListings === null ? 'Unlimited active listings' : `Up to ${plan.maxListings} active listings`} · Up to {plan.maxBoostedListings} boosted
+                  </div>
+                </div>
+                {subscription?.planCode === selectedPlan && (
+                  <span className="px-3 py-1 rounded bg-[#DCFCE7] text-[#15803D] text-xs font-bold">Already Active</span>
+                )}
+              </div>
+
+              {plan.isFree ? (
+                <div className="space-y-4">
+                  <p className="text-xs text-[#5A6782]">
+                    No payment is required. Clicking below immediately activates the Founding Vendor Program on your account with no fake monthly expiry.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleActivateBasic}
+                    className="w-full py-3 rounded-md bg-[#E8C547] hover:bg-[#D9B330] text-[#0B1B48] text-sm font-bold disabled:opacity-60"
+                  >
+                    {saving ? 'Activating...' : 'Activate Free Founding Vendor Program'}
                   </button>
                 </div>
               ) : (
-                <button
-                  type="submit"
-                  disabled={processing}
-                  className="px-6 py-3 rounded-md bg-[#E8C547] hover:bg-[#D9B330] text-[#0B1B48] text-xs font-bold"
-                >
-                  {processing ? 'Submitting...' : 'Submit Documents for Verification'}
-                </button>
+                <div className="space-y-4">
+                  <div className="p-3.5 rounded-md bg-[#FEF9C3] border border-[#E8C547] text-xs text-[#0B1B48]">
+                    <strong>Test / Sandbox Checkout:</strong> Live card/bank processing is not yet connected in this environment. Orders are confirmed via server-verified test webhook simulation so you can test the full workflow end-to-end.
+                  </div>
+
+                  {!pendingOrder ? (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={handleCreatePaidOrder}
+                      className="w-full py-3 rounded-md bg-[#0B1B48] hover:bg-[#1B3688] text-white text-sm font-bold disabled:opacity-60"
+                    >
+                      {saving ? 'Creating Order...' : `Create Test Checkout Order (${formatCurrencyNgn(plan.monthlyPriceNgn)})`}
+                    </button>
+                  ) : (
+                    <div className="p-4 rounded-md bg-white border-2 border-[#0B1B48] space-y-3">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-[#5A6782]">Order Reference</span>
+                        <span className="font-mono font-bold text-[#0B1B48]">{pendingOrder.reference}</span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={handleConfirmTestPayment}
+                        className="w-full py-3 rounded-md bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-bold disabled:opacity-60"
+                      >
+                        {saving ? 'Confirming...' : `Confirm Test Payment (${formatCurrencyNgn(pendingOrder.totalNgn)})`}
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
-            </form>
-          </div>
-        )}
-      </div>
-    </PortalShell>
+
+              <div className="flex items-center justify-between pt-2">
+                <button type="button" onClick={() => setStep(4)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-[#DCE3F0] text-xs font-bold">
+                  <ArrowLeft className="w-4 h-4" /> Back
+                </button>
+                <button type="button" onClick={() => persistStep(6)} className="text-xs font-bold text-[#5A6782] hover:text-[#0B1B48] hover:underline">
+                  Skip for now →
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 6: VERIFICATION INTRO */}
+          {step === 6 && (
+            <div className="space-y-5">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Step 6 of 7 · Verification &amp; Trust</span>
+                <h2 className="font-display font-extrabold text-2xl text-[#0B1B48] mt-1">
+                  {canApplyCompanyVerification ? 'Verified Agent Program (Optional)' : 'Identity & Account Status'}
+                </h2>
+              </div>
+
+              {canApplyCompanyVerification ? (
+                <div className="p-5 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] space-y-3 text-xs text-[#334155]">
+                  <div className="flex items-center gap-2 font-display font-bold text-sm text-[#0B1B48]">
+                    <ShieldCheck className="w-5 h-5 text-[#16A34A]" />
+                    <span>How company verification works</span>
+                  </div>
+                  <p>
+                    1. Submit your <strong>Identity Verification</strong> first.<br />
+                    2. Ensure your company name matches your CAC Certificate of Incorporation and your full street address is saved.<br />
+                    3. Upload clear <strong>color scans</strong> (no photocopies, B&amp;W, or screenshots) of your Certificate of Incorporation (no Business Name registrations) and ONE Proof of Business Address.
+                  </p>
+                  <p className="text-[#5A6782]">
+                    All applications are manually reviewed by the TREMP team. Approved companies receive the Verified Agent badge and can request a free business website.
+                  </p>
+                  <div className="pt-1 flex flex-wrap gap-3">
+                    <Link to="/how-to-become-verified" className="text-[#1B3688] font-bold hover:underline">
+                      Read full Verified Agent guide →
+                    </Link>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-5 rounded-lg bg-[#EEF2FA] border border-[#1B3688]/20 text-xs text-[#334155] space-y-2">
+                  <div className="flex items-center gap-2 font-display font-bold text-sm text-[#0B1B48]">
+                    <UserCheck className="w-5 h-5 text-[#1B3688]" />
+                    <span>Owner Account Ready</span>
+                  </div>
+                  <p>
+                    The Verified Agent Program is open to registered <strong>Estate Agents</strong> and <strong>Developers</strong>. As an Owner you can list and manage properties directly — or switch your account type anytime in My Profile.
+                  </p>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-2">
+                <button type="button" onClick={() => setStep(5)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-[#DCE3F0] text-xs font-bold">
+                  <ArrowLeft className="w-4 h-4" /> Back
+                </button>
+                <div className="flex flex-wrap gap-2">
+                  {canApplyCompanyVerification && (
+                    <button
+                      type="button"
+                      onClick={() => handleFinish('/vendor/verification')}
+                      className="px-4 py-2.5 rounded-md bg-[#EEF2FA] border border-[#DCE3F0] text-[#0B1B48] text-xs font-bold"
+                    >
+                      Start Verification Now
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => persistStep(7)}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold"
+                  >
+                    <span>Continue</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 7: READY */}
+          {step === 7 && (
+            <div className="space-y-5 text-center py-4">
+              <div className="w-12 h-12 rounded-full bg-[#DCFCE7] text-[#15803D] flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-7 h-7" />
+              </div>
+              <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-[#0B1B48]">Your TREMP workspace is ready</h2>
+              <p className="text-sm text-[#5A6782] max-w-lg mx-auto">
+                Your profile and setup preferences are saved. Start publishing your first property listing or open your vendor dashboard.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => handleFinish('/vendor/properties/new')}
+                  className="px-5 py-3 rounded-md bg-[#E8C547] hover:bg-[#D9B330] text-[#0B1B48] text-xs font-bold"
+                >
+                  Add First Property
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => handleFinish('/vendor/dashboard')}
+                  className="px-5 py-3 rounded-md bg-[#0B1B48] hover:bg-[#1B3688] text-white text-xs font-bold"
+                >
+                  Open Vendor Dashboard
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
   );
 }

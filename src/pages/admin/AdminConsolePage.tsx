@@ -1,9 +1,35 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Building2, CheckCircle2, ClipboardList, Clock, CreditCard, LogOut, ShieldCheck, Users, XCircle } from 'lucide-react';
+import {
+  Building2,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  CreditCard,
+  ExternalLink,
+  FileText,
+  Globe,
+  HelpCircle,
+  LifeBuoy,
+  LogOut,
+  ShieldCheck,
+  Sparkles,
+  Users,
+  XCircle,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import type { AuditLogEntry, PaymentOrder, PropertyListing, UserAccount } from '../../shared/types';
-import { getVerificationMeta } from '../../shared/verification';
+import type {
+  AuditLogEntry,
+  PaymentOrder,
+  PaymentOrderStatus,
+  PlanCode,
+  PropertyListing,
+  SupportEnquiry,
+  UserAccount,
+  WebsiteProvisionStatus,
+} from '../../shared/types';
+import { formatCurrencyNgn, PLAN_ORDER, SUBSCRIPTION_PLANS } from '../../shared/commercial';
+import { getIdentityStatusLabel, getVerificationMeta } from '../../shared/verification';
 import { TremLogo } from '../../components/TremLogo';
 import { PriceDisplay } from '../../components/PriceDisplay';
 
@@ -14,14 +40,20 @@ interface AdminVendorRow {
   entityType: string;
   email: string;
   phone: string;
+  address?: string;
   country?: string;
   rcNumber: string;
   scumlNumber: string;
   verificationStatus: string;
   verificationNotes?: string;
-  verificationProvider?: string;
   verificationReference?: string;
-  documents: Array<{ id: string; docLabel: string; fileName: string; status: string }>;
+  identityStatus?: string;
+  identityNotes?: string;
+  companyLocked?: boolean;
+  addressDocType?: string;
+  websiteStatus?: WebsiteProvisionStatus;
+  websiteUrl?: string;
+  documents: Array<{ id: string; docType?: string; docLabel: string; fileName: string; fileUrl?: string; status: string }>;
 }
 
 export function AdminConsolePage() {
@@ -29,12 +61,12 @@ export function AdminConsolePage() {
   const navigate = useNavigate();
 
   const [adminStatus, setAdminStatus] = useState<{ envConfigured: boolean; claimed: boolean } | null>(null);
-  const [adminEmail, setAdminEmail] = useState('admin@trem.ng');
+  const [adminEmail, setAdminEmail] = useState('admin@tremp.africa');
   const [passcode, setPasscode] = useState('');
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
-  const [tab, setTab] = useState<'overview' | 'vendors' | 'listings' | 'users' | 'commercial' | 'audit'>('overview');
+  const [tab, setTab] = useState<'overview' | 'vendors' | 'listings' | 'users' | 'commercial' | 'support' | 'audit'>('overview');
   const [metrics, setMetrics] = useState({
     usersCount: 0,
     vendorsPending: 0,
@@ -42,15 +74,24 @@ export function AdminConsolePage() {
     listingsPublished: 0,
     revenueNgn: 0,
     enquiriesCount: 0,
+    openSupportCount: 0,
   });
   const [vendors, setVendors] = useState<AdminVendorRow[]>([]);
   const [listings, setListings] = useState<PropertyListing[]>([]);
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [orders, setOrders] = useState<Array<PaymentOrder & { business_name?: string }>>([]);
+  const [supportTickets, setSupportTickets] = useState<SupportEnquiry[]>([]);
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
+
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
-  const [reviewRefs, setReviewRefs] = useState<Record<string, string>>({});
-  const [vendorActionMsg, setVendorActionMsg] = useState('');
+  const [websiteStatuses, setWebsiteStatuses] = useState<Record<string, WebsiteProvisionStatus>>({});
+  const [websiteUrls, setWebsiteUrls] = useState<Record<string, string>>({});
+  const [overrideNames, setOverrideNames] = useState<Record<string, string>>({});
+  const [overrideAddresses, setOverrideAddresses] = useState<Record<string, string>>({});
+  const [planChoices, setPlanChoices] = useState<Record<string, PlanCode>>({});
+  const [supportNotes, setSupportNotes] = useState<Record<string, string>>({});
+  const [actionMsg, setActionMsg] = useState('');
+  const [actionErr, setActionErr] = useState('');
 
   const isAdmin = adminUser?.role === 'admin';
 
@@ -68,15 +109,17 @@ export function AdminConsolePage() {
       apiFetch<{ listings: PropertyListing[] }>('/api/admin/listings'),
       apiFetch<{ users: UserAccount[] }>('/api/admin/users'),
       apiFetch<{ orders: Array<PaymentOrder & { business_name?: string }> }>('/api/admin/commercial'),
+      apiFetch<{ enquiries: SupportEnquiry[] }>('/api/admin/support'),
       apiFetch<{ logs: AuditLogEntry[] }>('/api/admin/audit-logs'),
     ])
-      .then(([m, v, l, u, c, a]) => {
+      .then(([m, v, l, u, c, s, a]) => {
         setMetrics(m.metrics);
-        setVendors(v.vendors);
-        setListings(l.listings);
-        setUsers(u.users);
-        setOrders(c.orders);
-        setLogs(a.logs);
+        setVendors(v.vendors || []);
+        setListings(l.listings || []);
+        setUsers(u.users || []);
+        setOrders(c.orders || []);
+        setSupportTickets(s.enquiries || []);
+        setLogs(a.logs || []);
       })
       .catch(() => {});
   };
@@ -103,42 +146,119 @@ export function AdminConsolePage() {
     }
   };
 
-  const handleVerifyVendor = async (vendorId: string, decision: 'under_review' | 'verified' | 'rejected') => {
-    const customNote = reviewNotes[vendorId]?.trim();
-    const defaultNote =
-      decision === 'verified'
-        ? 'Approved by TREMP Compliance Desk.'
-        : decision === 'under_review'
-        ? 'Compliance officer assigned — accreditation screening in progress.'
-        : 'Additional corporate or identity documentation required.';
-    await apiFetch(`/api/admin/vendors/${vendorId}/verify`, {
-      method: 'POST',
-      body: JSON.stringify({
-        decision,
-        notes: customNote || defaultNote,
-        provider: 'manual_review',
-        reference: reviewRefs[vendorId]?.trim() || undefined,
-      }),
-    });
-    setVendorActionMsg(`Vendor KYC updated to "${getVerificationMeta(decision).label}".`);
-    loadAdminData();
+  const runAction = async (fn: () => Promise<void>, successText: string) => {
+    setActionErr('');
+    setActionMsg('');
+    try {
+      await fn();
+      setActionMsg(successText);
+      loadAdminData();
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'Action failed.');
+    }
   };
 
-  const handleModerateListing = async (propertyId: string, status: 'published' | 'rejected' | 'suspended') => {
-    await apiFetch(`/api/admin/listings/${propertyId}/moderate`, {
-      method: 'POST',
-      body: JSON.stringify({ status }),
-    });
-    loadAdminData();
+  const handleIdentityDecision = (vendorId: string, decision: 'approved' | 'rejected') =>
+    runAction(async () => {
+      await apiFetch(`/api/admin/vendors/${vendorId}/identity`, {
+        method: 'POST',
+        body: JSON.stringify({
+          decision,
+          notes: reviewNotes[vendorId]?.trim() || (decision === 'approved' ? 'Identity verified.' : 'Clearer ID scan required.'),
+        }),
+      });
+    }, `Identity verification marked ${decision}.`);
+
+  const handleVerifyVendor = (
+    vendor: AdminVendorRow,
+    decision: 'under_review' | 'additional_info_required' | 'approved' | 'rejected'
+  ) =>
+    runAction(async () => {
+      await apiFetch(`/api/admin/vendors/${vendor.id}/verify`, {
+        method: 'POST',
+        body: JSON.stringify({
+          decision,
+          notes:
+            reviewNotes[vendor.id]?.trim() ||
+            (decision === 'approved'
+              ? 'Approved by TREMP Verification Team.'
+              : decision === 'additional_info_required'
+              ? 'Please upload clearer color scans matching your profile details.'
+              : decision === 'under_review'
+              ? 'Application is under manual review.'
+              : 'Verification application rejected.'),
+          websiteStatus: websiteStatuses[vendor.id] || vendor.websiteStatus || (decision === 'approved' ? 'pending_provisioning' : 'not_requested'),
+          websiteUrl: websiteUrls[vendor.id] ?? vendor.websiteUrl ?? '',
+          overrideBusinessName: overrideNames[vendor.id]?.trim() || undefined,
+          overrideAddress: overrideAddresses[vendor.id]?.trim() || undefined,
+        }),
+      });
+    }, `Vendor verification updated to "${getVerificationMeta(decision).label}".`);
+
+  const handleSaveVendorOverride = (vendor: AdminVendorRow) =>
+    runAction(async () => {
+      await apiFetch(`/api/admin/vendors/${vendor.id}/verify`, {
+        method: 'POST',
+        body: JSON.stringify({
+          decision: vendor.verificationStatus === 'verified' ? 'approved' : vendor.verificationStatus,
+          notes: reviewNotes[vendor.id]?.trim() || vendor.verificationNotes || '',
+          websiteStatus: websiteStatuses[vendor.id] || vendor.websiteStatus || 'not_requested',
+          websiteUrl: websiteUrls[vendor.id] ?? vendor.websiteUrl ?? '',
+          overrideBusinessName: overrideNames[vendor.id]?.trim() || undefined,
+          overrideAddress: overrideAddresses[vendor.id]?.trim() || undefined,
+        }),
+      });
+    }, 'Vendor profile override and website status saved.');
+
+  const handleAssignPlan = (vendorId: string) => {
+    const planCode = planChoices[vendorId] || 'basic';
+    return runAction(async () => {
+      await apiFetch(`/api/admin/vendors/${vendorId}/subscription`, {
+        method: 'POST',
+        body: JSON.stringify({ planCode }),
+      });
+    }, `Assigned ${SUBSCRIPTION_PLANS[planCode].name} to vendor.`);
   };
 
-  const handleUserStatus = async (userId: string, status: 'active' | 'suspended') => {
-    await apiFetch(`/api/admin/users/${userId}/status`, {
-      method: 'POST',
-      body: JSON.stringify({ status }),
-    });
-    loadAdminData();
-  };
+  const handleModerateListing = (propertyId: string, status: 'published' | 'rejected' | 'suspended') =>
+    runAction(async () => {
+      await apiFetch(`/api/admin/listings/${propertyId}/moderate`, {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      });
+    }, `Listing updated to ${status}.`);
+
+  const handleToggleBoost = (propertyId: string, active: boolean) =>
+    runAction(async () => {
+      await apiFetch(`/api/admin/properties/${propertyId}/boost`, {
+        method: 'POST',
+        body: JSON.stringify({ active }),
+      });
+    }, active ? 'Listing boost enabled.' : 'Listing boost removed.');
+
+  const handleUpdateOrderStatus = (orderId: string, status: PaymentOrderStatus) =>
+    runAction(async () => {
+      await apiFetch(`/api/admin/payments/${orderId}/status`, {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      });
+    }, `Payment order marked ${status}.`);
+
+  const handleUpdateSupport = (id: string, status: SupportEnquiry['status']) =>
+    runAction(async () => {
+      await apiFetch(`/api/admin/support/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, adminNote: supportNotes[id]?.trim() || '' }),
+      });
+    }, `Support enquiry marked ${status}.`);
+
+  const handleUserStatus = (userId: string, status: 'active' | 'suspended') =>
+    runAction(async () => {
+      await apiFetch(`/api/admin/users/${userId}/status`, {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      });
+    }, `User account marked ${status}.`);
 
   if (!isAdmin) {
     const firstRunClaim = adminStatus && !adminStatus.envConfigured && !adminStatus.claimed;
@@ -149,7 +269,6 @@ export function AdminConsolePage() {
             <TremLogo subtitle="Admin Governance" />
             <Link to="/" className="text-xs font-bold text-[#1B3688] hover:underline">Marketplace</Link>
           </div>
-
           <div>
             <h1 className="font-display font-extrabold text-xl text-[#0B1B48]">
               {firstRunClaim ? 'Claim Platform Administrator Console' : 'Platform Administrator Sign-In'}
@@ -160,7 +279,6 @@ export function AdminConsolePage() {
                 : 'Enter the server-configured or claimed administrator passcode.'}
             </p>
           </div>
-
           <form onSubmit={handleAdminAccess} className="space-y-4">
             <div>
               <label className="block text-xs font-bold mb-1">Administrator Email</label>
@@ -169,7 +287,7 @@ export function AdminConsolePage() {
                 required
                 value={adminEmail}
                 onChange={(e) => setAdminEmail(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
               />
             </div>
             <div>
@@ -183,7 +301,7 @@ export function AdminConsolePage() {
                 value={passcode}
                 onChange={(e) => setPasscode(e.target.value)}
                 placeholder="••••••••••••"
-                className="w-full px-3.5 py-2.5 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
               />
             </div>
             {authError && <p className="text-xs font-bold text-red-600">{authError}</p>}
@@ -203,11 +321,9 @@ export function AdminConsolePage() {
   return (
     <div className="min-h-screen bg-[#F4F6FA] text-[#0B1B48]">
       <header className="bg-[#071336] text-white h-16 px-4 sm:px-8 flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <Link to="/">
-            <TremLogo dark subtitle="Admin Governance" />
-          </Link>
-        </div>
+        <Link to="/">
+          <TremLogo dark subtitle="Admin Governance" />
+        </Link>
         <div className="flex items-center gap-3">
           <Link to="/" className="text-xs font-semibold text-slate-300 hover:text-white">Public Site</Link>
           <button
@@ -216,7 +332,7 @@ export function AdminConsolePage() {
               await logoutAdmin();
               navigate('/');
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/20 text-xs font-bold"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign Out</span>
@@ -228,10 +344,11 @@ export function AdminConsolePage() {
         <div className="flex flex-wrap gap-2">
           {[
             { key: 'overview', label: 'Overview', icon: ClipboardList },
-            { key: 'vendors', label: `Vendor KYC (${metrics.vendorsPending} Pending)`, icon: ShieldCheck },
-            { key: 'listings', label: `Listing Moderation (${metrics.listingsPending} Pending)`, icon: Building2 },
+            { key: 'vendors', label: `Verification (${metrics.vendorsPending} Pending)`, icon: ShieldCheck },
+            { key: 'listings', label: `Listings (${metrics.listingsPending} Pending)`, icon: Building2 },
             { key: 'users', label: `Users (${metrics.usersCount})`, icon: Users },
-            { key: 'commercial', label: 'Commercial & Orders', icon: CreditCard },
+            { key: 'commercial', label: 'Payments & Orders', icon: CreditCard },
+            { key: 'support', label: `Support (${metrics.openSupportCount} Open)`, icon: LifeBuoy },
             { key: 'audit', label: 'Audit Logs', icon: ClipboardList },
           ].map((t) => {
             const Icon = t.icon;
@@ -251,22 +368,26 @@ export function AdminConsolePage() {
           })}
         </div>
 
+        {actionErr && <div className="p-3 rounded-md bg-red-50 border border-red-200 text-xs font-bold text-red-700">{actionErr}</div>}
+        {actionMsg && <div className="p-3 rounded-md bg-[#DCFCE7] border border-[#BBF7D0] text-xs font-bold text-[#15803D]">{actionMsg}</div>}
+
         {tab === 'overview' && (
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
             {[
               { label: 'Total Registered Users', val: metrics.usersCount },
-              { label: 'Pending / Review Vendor KYC', val: metrics.vendorsPending },
+              { label: 'Pending / Review Verifications', val: metrics.vendorsPending },
               { label: 'Pending Listing Moderations', val: metrics.listingsPending },
               { label: 'Published Active Listings', val: metrics.listingsPublished },
               { label: 'Total Buyer Enquiries', val: metrics.enquiriesCount },
+              { label: 'Open Support Tickets', val: metrics.openSupportCount },
             ].map((m) => (
               <div key={m.label} className="bg-white rounded-lg border border-[#DCE3F0] p-5">
                 <div className="text-xs font-bold text-[#5A6782]">{m.label}</div>
                 <div className="font-display font-extrabold text-3xl text-[#0B1B48] mt-1 tabular-nums">{m.val}</div>
               </div>
             ))}
-            <div className="bg-white rounded-lg border border-[#DCE3F0] p-5">
-              <div className="text-xs font-bold text-[#5A6782]">Verified Platform Revenue</div>
+            <div className="bg-white rounded-lg border border-[#DCE3F0] p-5 lg:col-span-3">
+              <div className="text-xs font-bold text-[#5A6782]">Verified Successful Revenue</div>
               <PriceDisplay
                 amountNgn={metrics.revenueNgn}
                 className="font-display font-extrabold text-3xl text-[#0B1B48] mt-1"
@@ -277,89 +398,171 @@ export function AdminConsolePage() {
         )}
 
         {tab === 'vendors' && (
-          <div className="space-y-3">
-            {vendorActionMsg && (
-              <div className="p-3 rounded-md bg-[#EEF2FA] border border-[#DCE3F0] text-xs font-bold text-[#0B1B48]">
-                {vendorActionMsg}
-              </div>
-            )}
-            <div className="bg-white rounded-lg border border-[#DCE3F0] divide-y divide-[#DCE3F0]">
-              {vendors.map((v) => {
-                const meta = getVerificationMeta(v.verificationStatus);
-                return (
-                  <div key={v.id} className="p-5 flex flex-col gap-4">
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-display font-bold text-base">{v.businessName}</span>
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${meta.badgeClass}`}>
-                            {meta.label}
-                          </span>
-                          {v.country && (
-                            <span className="px-2 py-0.5 rounded bg-[#F4F6FA] text-[#5A6782] text-[10px] font-semibold">
-                              {v.country}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-xs text-[#5A6782]">
-                          {v.representativeName} ({v.entityType}) · {v.email} · {v.phone}
-                        </div>
-                        <div className="text-xs font-mono text-[#1B3688]">
-                          RC: {v.rcNumber || 'N/A'} · SCUML: {v.scumlNumber || 'N/A'} · Docs: {v.documents.length}
-                          {v.verificationReference ? ` · Ref: ${v.verificationReference}` : ''}
-                        </div>
-                        {v.verificationNotes && (
-                          <div className="text-xs text-[#334155]">Reviewer Note: {v.verificationNotes}</div>
+          <div className="bg-white rounded-lg border border-[#DCE3F0] divide-y divide-[#DCE3F0]">
+            {vendors.map((v) => {
+              const meta = getVerificationMeta(v.verificationStatus);
+              return (
+                <div key={v.id} className="p-5 space-y-4">
+                  <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-display font-bold text-base">{v.businessName}</span>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${meta.badgeClass}`}>{meta.label}</span>
+                        <span className="px-2 py-0.5 rounded bg-[#F4F6FA] border border-[#DCE3F0] text-[10px] font-bold text-[#334155]">
+                          ID: {getIdentityStatusLabel(v.identityStatus)}
+                        </span>
+                        {v.companyLocked && (
+                          <span className="px-2 py-0.5 rounded bg-[#FEF9C3] text-[#0B1B48] text-[10px] font-bold uppercase">Locked</span>
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleVerifyVendor(v.id, 'under_review')}
-                          className="inline-flex items-center gap-1 px-3 py-2 rounded-md bg-[#EEF2FA] border border-[#DCE3F0] text-[#1B3688] text-xs font-bold"
-                        >
-                          <Clock className="w-3.5 h-3.5" />
-                          <span>Mark Under Review</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleVerifyVendor(v.id, 'verified')}
-                          className="inline-flex items-center gap-1 px-3.5 py-2 rounded-md bg-[#16A34A] text-white text-xs font-bold"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Approve KYC</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleVerifyVendor(v.id, 'rejected')}
-                          className="inline-flex items-center gap-1 px-3.5 py-2 rounded-md bg-red-600 text-white text-xs font-bold"
-                        >
-                          <XCircle className="w-3.5 h-3.5" />
-                          <span>Reject</span>
-                        </button>
+                      <div className="text-xs text-[#5A6782]">
+                        {v.representativeName} ({v.entityType}) · {v.email} · {v.phone}
                       </div>
+                      <div className="text-xs text-[#334155]">
+                        Address: {v.address || '—'} · Country: {v.country || 'Nigeria'} · RC: <span className="font-mono">{v.rcNumber || 'N/A'}</span>
+                      </div>
+                      {v.addressDocType && (
+                        <div className="text-[11px] font-semibold text-[#1B3688]">
+                          Selected Address Proof Type: {v.addressDocType.replace('_', ' ')}
+                        </div>
+                      )}
+                      {v.verificationNotes && (
+                        <div className="text-xs text-[#334155]">Notes: {v.verificationNotes}</div>
+                      )}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[#DCE3F0]">
-                      <input
-                        type="text"
-                        value={reviewNotes[v.id] ?? ''}
-                        onChange={(e) => setReviewNotes((prev) => ({ ...prev, [v.id]: e.target.value }))}
-                        placeholder="Compliance note or rejection reason (optional)"
-                        className="sm:col-span-2 px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-xs"
-                      />
-                      <input
-                        type="text"
-                        value={reviewRefs[v.id] ?? ''}
-                        onChange={(e) => setReviewRefs((prev) => ({ ...prev, [v.id]: e.target.value }))}
-                        placeholder="Verification / external check ref (optional)"
-                        className="px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-xs font-mono"
-                      />
+                    <div className="flex flex-wrap gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleIdentityDecision(v.id, 'approved')}
+                        className="px-2.5 py-1.5 rounded-md bg-[#EEF2FA] border border-[#DCE3F0] text-[#15803D] text-[11px] font-bold"
+                      >
+                        Approve ID
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleIdentityDecision(v.id, 'rejected')}
+                        className="px-2.5 py-1.5 rounded-md bg-white border border-[#DCE3F0] text-red-600 text-[11px] font-bold"
+                      >
+                        Reject ID
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleVerifyVendor(v, 'under_review')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#EEF2FA] text-[#1B3688] text-[11px] font-bold"
+                      >
+                        <Clock className="w-3.5 h-3.5" /> Under Review
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleVerifyVendor(v, 'additional_info_required')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#FEF9C3] text-[#0B1B48] text-[11px] font-bold"
+                      >
+                        <HelpCircle className="w-3.5 h-3.5" /> Request Info
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleVerifyVendor(v, 'approved')}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-[#16A34A] text-white text-[11px] font-bold"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Approve Verified Agent
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleVerifyVendor(v, 'rejected')}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-red-600 text-white text-[11px] font-bold"
+                      >
+                        <XCircle className="w-3.5 h-3.5" /> Reject
+                      </button>
                     </div>
                   </div>
-                );
-              })}
-            </div>
+
+                  {/* Private Uploaded Docs */}
+                  {v.documents && v.documents.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-2 border-t border-[#DCE3F0]">
+                      {v.documents.map((doc) => (
+                        <a
+                          key={doc.id}
+                          href={`/api/vendor/kyc/documents/${doc.id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] hover:bg-[#EEF2FA] text-[11px] font-bold text-[#1B3688]"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>{doc.docLabel}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Reviewer Notes, Website Provisioning, Locked Name/Address Override, Plan Assignment */}
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 pt-2 border-t border-[#DCE3F0] text-xs">
+                    <input
+                      type="text"
+                      value={reviewNotes[v.id] ?? ''}
+                      onChange={(e) => setReviewNotes((p) => ({ ...p, [v.id]: e.target.value }))}
+                      placeholder="Reviewer note / feedback"
+                      className="md:col-span-4 px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]"
+                    />
+                    <select
+                      value={websiteStatuses[v.id] || v.websiteStatus || 'not_requested'}
+                      onChange={(e) => setWebsiteStatuses((p) => ({ ...p, [v.id]: e.target.value as WebsiteProvisionStatus }))}
+                      className="md:col-span-2 px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]"
+                    >
+                      <option value="not_requested">Site: Not Requested</option>
+                      <option value="pending_provisioning">Site: Pending</option>
+                      <option value="provisioned">Site: Provisioned</option>
+                    </select>
+                    <input
+                      type="url"
+                      value={websiteUrls[v.id] ?? v.websiteUrl ?? ''}
+                      onChange={(e) => setWebsiteUrls((p) => ({ ...p, [v.id]: e.target.value }))}
+                      placeholder="Provisioned website URL (optional)"
+                      className="md:col-span-4 px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleSaveVendorOverride(v)}
+                      className="md:col-span-2 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-md bg-[#0B1B48] text-white font-bold"
+                    >
+                      <Globe className="w-3.5 h-3.5" /> Save Site / Note
+                    </button>
+
+                    <input
+                      type="text"
+                      value={overrideNames[v.id] ?? ''}
+                      onChange={(e) => setOverrideNames((p) => ({ ...p, [v.id]: e.target.value }))}
+                      placeholder="Admin override: company name"
+                      className="md:col-span-4 px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]"
+                    />
+                    <input
+                      type="text"
+                      value={overrideAddresses[v.id] ?? ''}
+                      onChange={(e) => setOverrideAddresses((p) => ({ ...p, [v.id]: e.target.value }))}
+                      placeholder="Admin override: business address"
+                      className="md:col-span-4 px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]"
+                    />
+                    <select
+                      value={planChoices[v.id] || 'basic'}
+                      onChange={(e) => setPlanChoices((p) => ({ ...p, [v.id]: e.target.value as PlanCode }))}
+                      className="md:col-span-2 px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]"
+                    >
+                      {PLAN_ORDER.map((pc) => (
+                        <option key={pc} value={pc}>{SUBSCRIPTION_PLANS[pc].shortName}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => handleAssignPlan(v.id)}
+                      className="md:col-span-2 px-3 py-2 rounded-md bg-[#EEF2FA] border border-[#DCE3F0] text-[#0B1B48] font-bold"
+                    >
+                      Assign Plan
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -368,37 +571,29 @@ export function AdminConsolePage() {
             {listings.map((p) => (
               <div key={p.id} className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div>
-                  <div className="flex items-center gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="font-mono font-bold text-[#1B3688]">{p.refCode}</span>
                     <span className="px-2 py-0.5 rounded bg-[#EEF2FA] font-bold uppercase text-[10px]">{p.status}</span>
+                    {p.isPromoted && <span className="px-2 py-0.5 rounded bg-[#E8C547] text-[#0B1B48] font-bold uppercase text-[10px]">Boosted</span>}
                     <span className="text-[#5A6782]">by {p.vendorName}</span>
                   </div>
                   <div className="font-display font-bold text-base mt-1">{p.title}</div>
                   <div className="text-xs text-[#5A6782] flex flex-wrap items-center gap-1.5 mt-0.5">
                     <PriceDisplay amountNgn={p.priceNgn} inlineUsd className="font-semibold text-[#0B1B48]" usdClassName="text-[#5A6782]" />
-                    <span>· {p.titleDocType} · {p.city}, {p.state}{p.country ? `, ${p.country}` : ''}</span>
+                    <span>· {p.city}, {p.state}{p.country ? `, ${p.country}` : ''}</span>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleModerateListing(p.id, 'published')}
-                    className="px-3.5 py-2 rounded-lg bg-[#16A34A] text-white text-xs font-bold"
-                  >
-                    Approve & Publish
+                  <button type="button" onClick={() => handleToggleBoost(p.id, !p.isPromoted)} className="inline-flex items-center gap-1 px-3 py-2 rounded-md bg-[#FEF9C3] text-[#0B1B48] text-xs font-bold">
+                    <Sparkles className="w-3.5 h-3.5" /> {p.isPromoted ? 'Remove Boost' : 'Boost'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleModerateListing(p.id, 'rejected')}
-                    className="px-3.5 py-2 rounded-lg bg-amber-500 text-white text-xs font-bold"
-                  >
+                  <button type="button" onClick={() => handleModerateListing(p.id, 'published')} className="px-3.5 py-2 rounded-md bg-[#16A34A] text-white text-xs font-bold">
+                    Approve
+                  </button>
+                  <button type="button" onClick={() => handleModerateListing(p.id, 'rejected')} className="px-3.5 py-2 rounded-md bg-amber-500 text-white text-xs font-bold">
                     Reject
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleModerateListing(p.id, 'suspended')}
-                    className="px-3.5 py-2 rounded-lg bg-red-600 text-white text-xs font-bold"
-                  >
+                  <button type="button" onClick={() => handleModerateListing(p.id, 'suspended')} className="px-3.5 py-2 rounded-md bg-red-600 text-white text-xs font-bold">
                     Suspend
                   </button>
                 </div>
@@ -452,28 +647,74 @@ export function AdminConsolePage() {
                   <th className="py-3 px-4">Reference</th>
                   <th className="py-3 px-4">Vendor</th>
                   <th className="py-3 px-4">Type</th>
-                  <th className="py-3 px-4 text-right">Amount (NGN)</th>
+                  <th className="py-3 px-4 text-right">Amount</th>
                   <th className="py-3 px-4">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#DCE3F0]">
-                {orders.map((o) => (
-                  <tr key={o.id}>
-                    <td className="py-3 px-4 font-mono font-bold">{o.reference}</td>
-                    <td className="py-3 px-4">{o.business_name}</td>
-                    <td className="py-3 px-4 uppercase">{(o as unknown as { order_type: string }).order_type || o.orderType}</td>
-                    <td className="py-3 px-4 text-right font-bold tabular-nums">
-                      <PriceDisplay
-                        amountNgn={Number((o as unknown as { total_ngn: number }).total_ngn ?? o.totalNgn)}
-                        className="font-bold text-[#0B1B48]"
-                        usdClassName="text-[11px] font-normal text-[#5A6782] tabular-nums"
-                      />
-                    </td>
-                    <td className="py-3 px-4 uppercase font-bold">{o.status}</td>
-                  </tr>
-                ))}
+                {orders.map((o) => {
+                  const total = Number((o as unknown as { total_ngn: number }).total_ngn ?? o.totalNgn);
+                  return (
+                    <tr key={o.id}>
+                      <td className="py-3 px-4 font-mono font-bold">{o.reference}</td>
+                      <td className="py-3 px-4">{o.business_name}</td>
+                      <td className="py-3 px-4 uppercase">{(o as unknown as { order_type: string }).order_type || o.orderType}</td>
+                      <td className="py-3 px-4 text-right font-bold tabular-nums">{formatCurrencyNgn(total)}</td>
+                      <td className="py-3 px-4">
+                        <select
+                          value={o.status}
+                          onChange={(e) => handleUpdateOrderStatus(o.id, e.target.value as PaymentOrderStatus)}
+                          className="px-2 py-1 rounded bg-[#F4F6FA] border border-[#DCE3F0] text-xs font-bold uppercase"
+                        >
+                          <option value="pending">pending</option>
+                          <option value="successful">successful</option>
+                          <option value="failed">failed</option>
+                          <option value="cancelled">cancelled</option>
+                          <option value="refunded">refunded</option>
+                        </select>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {tab === 'support' && (
+          <div className="bg-white rounded-lg border border-[#DCE3F0] divide-y divide-[#DCE3F0]">
+            {supportTickets.length === 0 ? (
+              <div className="p-8 text-center text-xs text-[#5A6782]">No support enquiries submitted yet.</div>
+            ) : (
+              supportTickets.map((t) => (
+                <div key={t.id} className="p-5 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-display font-bold text-sm text-[#0B1B48]">{t.subject}</span>
+                      <span className="ml-2 px-2 py-0.5 rounded bg-[#EEF2FA] text-[#1B3688] text-[10px] font-bold uppercase">{t.category.replace('_', ' ')}</span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-[#F4F6FA] font-bold uppercase text-[10px]">{t.status}</span>
+                  </div>
+                  <div className="text-[#5A6782]">{t.fullName} ({t.email}) · {new Date(t.createdAt).toLocaleString()}</div>
+                  <p className="text-[#334155]">{t.message}</p>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={supportNotes[t.id] ?? t.adminNote ?? ''}
+                      onChange={(e) => setSupportNotes((p) => ({ ...p, [t.id]: e.target.value }))}
+                      placeholder="Reply / admin note..."
+                      className="flex-1 px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]"
+                    />
+                    <button type="button" onClick={() => handleUpdateSupport(t.id, 'in_progress')} className="px-3 py-2 rounded-md bg-[#EEF2FA] font-bold">
+                      In Progress
+                    </button>
+                    <button type="button" onClick={() => handleUpdateSupport(t.id, 'resolved')} className="px-3 py-2 rounded-md bg-[#16A34A] text-white font-bold">
+                      Resolve
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         )}
 
