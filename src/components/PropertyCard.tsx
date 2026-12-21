@@ -1,6 +1,6 @@
 import { motion } from 'motion/react';
 import { Bookmark, BedDouble, Bath, Maximize2, MapPin, ShieldCheck, MessageCircle, ArrowUpRight, Users, Moon } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import type { PropertyListing } from '../shared/types';
 import { useApp } from '../context/AppContext';
 import { SafeImage } from './SafeImage';
@@ -8,12 +8,18 @@ import { PriceDisplay } from './PriceDisplay';
 
 export function PropertyCard({ property, compact = false }: { property: PropertyListing; compact?: boolean }) {
   const { savedIds, toggleSaved } = useApp();
+  const navigate = useNavigate();
+  const location = useLocation();
   const isSaved = savedIds.includes(property.id);
 
   const handleSave = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    await toggleSaved(property.id);
+    const ok = await toggleSaved(property.id);
+    if (!ok) {
+      const next = encodeURIComponent(location.pathname + location.search);
+      navigate(`/auth?mode=login&next=${next}`);
+    }
   };
 
   const categoryLabel =

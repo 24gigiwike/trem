@@ -16,7 +16,6 @@ import {
 import { useApp } from '../../context/AppContext';
 import type { PropertyListing } from '../../shared/types';
 import { formatSubscriptionPrice, SUBSCRIPTION_PLANS } from '../../shared/commercial';
-import { queryLocalProperties } from '../../lib/localStore';
 import { PropertyCard } from '../../components/PropertyCard';
 import { SafeImage } from '../../components/SafeImage';
 import { PriceDisplay } from '../../components/PriceDisplay';
@@ -26,11 +25,10 @@ export function HomePage() {
   const { apiFetch } = useApp();
   const navigate = useNavigate();
 
-  const initialData = queryLocalProperties({ limit: 4, sort: 'featured' });
-  const [featured, setFeatured] = useState<PropertyListing[]>(initialData.items);
-  const [counts, setCounts] = useState<Record<string, number>>(initialData.categoryCounts);
-  const [purposeCounts, setPurposeCounts] = useState<Record<string, number>>(initialData.purposeCounts);
-  const [loading, setLoading] = useState(false);
+  const [featured, setFeatured] = useState<PropertyListing[]>([]);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [purposeCounts, setPurposeCounts] = useState<Record<string, number>>({});
+  const [loading, setLoading] = useState(true);
   const [heroIndex, setHeroIndex] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
 
@@ -42,39 +40,25 @@ export function HomePage() {
   const [guests, setGuests] = useState('0');
 
   useEffect(() => {
-    const local = queryLocalProperties({ limit: 4, sort: 'featured' });
-    setFeatured(local.items);
-    setCounts(local.categoryCounts);
-    setPurposeCounts(local.purposeCounts);
-
+    let active = true;
     apiFetch<{
       items: PropertyListing[];
       categoryCounts: Record<string, number>;
       purposeCounts?: Record<string, number>;
     }>('/api/public/properties?limit=4&sort=featured')
       .then((res) => {
-        if (res.items && res.items.length > 0 && local.items.length <= 6) {
-          setFeatured(local.items.length > 0 ? local.items : res.items);
-        }
-        if (res.categoryCounts) {
-          setCounts((prev) => ({
-            residential: Math.max(prev.residential || 0, res.categoryCounts.residential || 0),
-            commercial: Math.max(prev.commercial || 0, res.categoryCounts.commercial || 0),
-            land_banking: Math.max(prev.land_banking || 0, res.categoryCounts.land_banking || 0),
-            buy_build: Math.max(prev.buy_build || 0, res.categoryCounts.buy_build || 0),
-          }));
-        }
-        if (res.purposeCounts) {
-          setPurposeCounts((prev) => ({
-            buy: Math.max(prev.buy || 0, res.purposeCounts?.buy || 0),
-            rent: Math.max(prev.rent || 0, res.purposeCounts?.rent || 0),
-            shortlet: Math.max(prev.shortlet || 0, res.purposeCounts?.shortlet || 0),
-            lease: Math.max(prev.lease || 0, res.purposeCounts?.lease || 0),
-          }));
-        }
+        if (!active) return;
+        setFeatured(res.items || []);
+        if (res.categoryCounts) setCounts(res.categoryCounts);
+        if (res.purposeCounts) setPurposeCounts(res.purposeCounts);
       })
       .catch(() => {})
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [apiFetch]);
 
   useEffect(() => {

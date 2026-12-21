@@ -2,17 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, Plus, ShieldCheck, Trash2, UploadCloud } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import {
-  addVendorTeamLocal,
-  deleteVendorTeamLocal,
-  getBillingOverviewLocal,
-  getVendorEnquiriesLocal,
-  getVendorKycLocal,
-  getVendorTeamLocal,
-  submitVendorKycLocal,
-  updateVendorEnquiryStatusLocal,
-  updateVendorProfileLocal,
-} from '../../lib/localStore';
 import type { AgencyTeamMember, EnquiryRecord, KycDocument, PaymentOrder, SubscriptionRecord } from '../../shared/types';
 import { formatSubscriptionPrice } from '../../shared/commercial';
 import { getVerificationMeta } from '../../shared/verification';
@@ -20,13 +9,20 @@ import { PortalShell } from '../../components/PortalShell';
 import { PriceDisplay } from '../../components/PriceDisplay';
 
 export function VendorLeadsPage() {
-  const { vendorProfile } = useApp();
+  const { vendorProfile, apiFetch } = useApp();
   const [enquiries, setEnquiries] = useState<EnquiryRecord[]>([]);
   const [filter, setFilter] = useState('all');
+  const [error, setError] = useState('');
 
-  const load = () => {
+  const load = async () => {
     if (!vendorProfile) return;
-    setEnquiries(getVendorEnquiriesLocal(vendorProfile.id));
+    setError('');
+    try {
+      const res = await apiFetch<{ enquiries: EnquiryRecord[] }>('/api/vendor/enquiries');
+      setEnquiries(res.enquiries || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load enquiries.');
+    }
   };
 
   useEffect(() => {
@@ -35,8 +31,16 @@ export function VendorLeadsPage() {
 
   const updateStatus = async (id: string, status: EnquiryRecord['status']) => {
     if (!vendorProfile) return;
-    updateVendorEnquiryStatusLocal(vendorProfile.id, id, status);
-    load();
+    setError('');
+    try {
+      await apiFetch(`/api/vendor/enquiries/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update enquiry status.');
+    }
   };
 
   const visible = filter === 'all' ? enquiries : enquiries.filter((e) => e.status === filter);
@@ -64,6 +68,8 @@ export function VendorLeadsPage() {
             ))}
           </div>
         </div>
+
+        {error && <div className="p-3 rounded-md bg-red-50 border border-red-200 text-xs font-semibold text-red-700">{error}</div>}
 
         <div className="bg-white rounded-lg border border-[#DCE3F0] overflow-hidden">
           {visible.length === 0 ? (
@@ -121,20 +127,32 @@ export function VendorLeadsPage() {
 }
 
 export function VendorBillingPage() {
-  const { vendorProfile } = useApp();
+  const { vendorProfile, apiFetch } = useApp();
   const [sub, setSub] = useState<SubscriptionRecord | null>(null);
   const [orders, setOrders] = useState<PaymentOrder[]>([]);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     if (!vendorProfile) return;
-    const res = getBillingOverviewLocal(vendorProfile.id);
-    setSub(res.subscription);
-    setOrders(res.orders);
-  }, [vendorProfile?.id]);
+    let active = true;
+    apiFetch<{ subscription: SubscriptionRecord | null; orders: PaymentOrder[] }>('/api/billing/overview')
+      .then((res) => {
+        if (!active) return;
+        setSub(res.subscription || null);
+        setOrders(res.orders || []);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load billing history.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [vendorProfile?.id, apiFetch]);
 
   return (
     <PortalShell title="Subscription & Billing">
       <div className="space-y-6">
+        {error && <div className="p-3 rounded-md bg-red-50 border border-red-200 text-xs font-semibold text-red-700">{error}</div>}
         <div className="bg-white rounded-lg border border-[#DCE3F0] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B3688]">Current Entitlement</span>
@@ -209,7 +227,7 @@ export function VendorBillingPage() {
 }
 
 export function VendorKycPage() {
-  const { vendorProfile, refreshSession } = useApp();
+  const { vendorProfile, refreshSession, apiFetch } = useApp();
   const [status, setStatus] = useState('unverified');
   const [notes, setNotes] = useState('');
   const [provider, setProvider] = useState('manual_review');
@@ -219,21 +237,38 @@ export function VendorKycPage() {
   const [tinNumber, setTinNumber] = useState('');
   const [scumlNumber, setScumlNumber] = useState('');
   const [docs, setDocs] = useState<KycDocument[]>([]);
-  const [pendingDocs, setPendingDocs] = useState<Array<{ docType: 'representative_id' | 'cac_cert' | 'scuml_cert'; docLabel: string; fileName: string; fileUrl: string }>>([]);
+  const [uploading, setUploading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
 
-  const load = () => {
+  const load = async () => {
     if (!vendorProfile) return;
-    const res = getVendorKycLocal(vendorProfile.id);
-    setStatus(res.verificationStatus);
-    setNotes(res.verificationNotes);
-    setProvider(res.verificationProvider || 'manual_review');
-    setReference(res.verificationReference || '');
-    setUpdatedAt(res.verificationUpdatedAt || '');
-    setRcNumber(res.rcNumber);
-    setTinNumber(res.tinNumber);
-    setScumlNumber(res.scumlNumber);
-    setDocs(res.documents);
+    setError('');
+    try {
+      const res = await apiFetch<{
+        verificationStatus: string;
+        verificationNotes: string;
+        verificationProvider: string;
+        verificationReference: string;
+        verificationUpdatedAt: string;
+        rcNumber: string;
+        tinNumber: string;
+        scumlNumber: string;
+        documents: KycDocument[];
+      }>('/api/vendor/kyc');
+      setStatus(res.verificationStatus);
+      setNotes(res.verificationNotes);
+      setProvider(res.verificationProvider || 'manual_review');
+      setReference(res.verificationReference || '');
+      setUpdatedAt(res.verificationUpdatedAt || '');
+      setRcNumber(res.rcNumber);
+      setTinNumber(res.tinNumber);
+      setScumlNumber(res.scumlNumber);
+      setDocs(res.documents || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load verification records.');
+    }
   };
 
   useEffect(() => {
@@ -243,23 +278,59 @@ export function VendorKycPage() {
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>, docType: 'representative_id' | 'cac_cert' | 'scuml_cert', docLabel: string) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    const base64: string = await new Promise((resolve, reject) => {
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error('Read error'));
-      reader.readAsDataURL(file);
-    });
-    setPendingDocs((prev) => [...prev, { docType, docLabel, fileName: file.name, fileUrl: base64 }]);
+    setUploading(true);
+    setError('');
+    setMsg('');
+    try {
+      const reader = new FileReader();
+      const base64: string = await new Promise((resolve, reject) => {
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error('Read error'));
+        reader.readAsDataURL(file);
+      });
+      await apiFetch('/api/vendor/kyc/upload', {
+        method: 'POST',
+        body: JSON.stringify({
+          docType,
+          docLabel,
+          fileName: file.name,
+          mimeType: file.type,
+          dataBase64: base64,
+        }),
+      });
+      setMsg(`${docLabel} uploaded privately. Click "Submit KYC Package" when ready for review.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to upload verification document.');
+    } finally {
+      setUploading(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!vendorProfile) return;
-    submitVendorKycLocal(vendorProfile.id, { rcNumber, tinNumber, scumlNumber, documents: pendingDocs });
-    setPendingDocs([]);
-    setMsg('Verification documents submitted and queued as Pending Verification for compliance review.');
-    await refreshSession();
-    load();
+    setSubmitting(true);
+    setError('');
+    setMsg('');
+    try {
+      await apiFetch('/api/vendor/kyc', {
+        method: 'POST',
+        body: JSON.stringify({
+          rcNumber: rcNumber.trim(),
+          tinNumber: tinNumber.trim(),
+          scumlNumber: scumlNumber.trim(),
+          documents: [],
+        }),
+      });
+      setMsg('Verification documents submitted and queued as Pending Verification for compliance review.');
+      await refreshSession();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to submit KYC package.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const statusMeta = getVerificationMeta(status);
@@ -317,16 +388,12 @@ export function VendorKycPage() {
             ))}
           </div>
 
-          {pendingDocs.length > 0 && (
-            <div className="text-xs text-[#16A34A] font-semibold">
-              Ready to submit: {pendingDocs.map((d) => d.fileName).join(', ')}
-            </div>
-          )}
-
+          {uploading && <div className="text-xs text-[#1B3688] font-semibold">Uploading document securely...</div>}
+          {error && <div className="p-3 rounded-md bg-red-50 border border-red-200 text-red-700 text-xs font-bold">{error}</div>}
           {msg && <div className="p-3 rounded-md bg-[#DCFCE7] text-[#15803D] text-xs font-bold">{msg}</div>}
 
-          <button type="submit" className="px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold">
-            Submit KYC Package
+          <button type="submit" disabled={submitting || uploading} className="px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold disabled:opacity-60">
+            {submitting ? 'Submitting...' : 'Submit KYC Package'}
           </button>
         </form>
 
@@ -335,12 +402,24 @@ export function VendorKycPage() {
             <h3 className="font-display font-bold text-base text-[#0B1B48]">Submitted Documents</h3>
             <div className="divide-y divide-[#DCE3F0] text-xs">
               {docs.map((d) => (
-                <div key={d.id} className="py-2.5 flex items-center justify-between">
+                <div key={d.id} className="py-2.5 flex items-center justify-between gap-3">
                   <div>
                     <span className="font-bold text-[#0B1B48]">{d.docLabel}</span>
                     <span className="text-[#5A6782] ml-2">{d.fileName}</span>
                   </div>
-                  <span className="px-2 py-0.5 rounded bg-[#EEF2FA] text-[#1B3688] font-bold uppercase text-[10px]">{d.status}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {d.fileUrl.startsWith('/api/vendor/kyc/documents/') && (
+                      <a
+                        href={d.fileUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#1B3688] font-semibold hover:underline"
+                      >
+                        View
+                      </a>
+                    )}
+                    <span className="px-2 py-0.5 rounded bg-[#EEF2FA] text-[#1B3688] font-bold uppercase text-[10px]">{d.status}</span>
+                  </div>
                 </div>
               ))}
             </div>
@@ -352,7 +431,7 @@ export function VendorKycPage() {
 }
 
 export function VendorSettingsPage() {
-  const { vendorProfile, refreshSession } = useApp();
+  const { vendorProfile, refreshSession, apiFetch } = useApp();
   const isAgency = vendorProfile?.entityType === 'agency';
   const [businessName, setBusinessName] = useState(vendorProfile?.businessName || '');
   const [address, setAddress] = useState(vendorProfile?.address || '');
@@ -360,6 +439,7 @@ export function VendorSettingsPage() {
   const [abujaAddress, setAbujaAddress] = useState(vendorProfile?.abujaAddress || '');
   const [bio, setBio] = useState(vendorProfile?.bio || '');
   const [savedMsg, setSavedMsg] = useState('');
+  const [error, setError] = useState('');
 
   const [team, setTeam] = useState<AgencyTeamMember[]>([]);
   const [newName, setNewName] = useState('');
@@ -367,9 +447,14 @@ export function VendorSettingsPage() {
   const [newCreds, setNewCreds] = useState('');
   const [newPhone, setNewPhone] = useState('');
 
-  const loadTeam = () => {
+  const loadTeam = async () => {
     if (!vendorProfile) return;
-    setTeam(getVendorTeamLocal(vendorProfile.id));
+    try {
+      const res = await apiFetch<{ team: AgencyTeamMember[] }>('/api/vendor/team');
+      setTeam(res.team || []);
+    } catch {
+      setTeam([]);
+    }
   };
 
   useEffect(() => {
@@ -386,31 +471,59 @@ export function VendorSettingsPage() {
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!vendorProfile) return;
-    updateVendorProfileLocal(vendorProfile.id, { businessName, address, country: country.trim() || 'Nigeria', abujaAddress, bio });
-    await refreshSession();
-    setSavedMsg(`${isAgency ? 'Agency' : 'Vendor'} profile updated.`);
+    setError('');
+    setSavedMsg('');
+    try {
+      await apiFetch('/api/vendor/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          businessName: businessName.trim(),
+          address: address.trim(),
+          country: country.trim() || 'Nigeria',
+          abujaAddress: abujaAddress.trim(),
+          bio: bio.trim(),
+        }),
+      });
+      await refreshSession();
+      setSavedMsg(`${isAgency ? 'Agency' : 'Vendor'} profile updated.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save profile settings.');
+    }
   };
 
   const handleAddTeam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!vendorProfile || !newName.trim() || !newTitle.trim()) return;
-    addVendorTeamLocal(vendorProfile.id, {
-      fullName: newName,
-      title: newTitle,
-      credentials: newCreds,
-      phone: newPhone,
-    });
-    setNewName('');
-    setNewTitle('');
-    setNewCreds('');
-    setNewPhone('');
-    loadTeam();
+    setError('');
+    try {
+      await apiFetch('/api/vendor/team', {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName: newName.trim(),
+          title: newTitle.trim(),
+          credentials: newCreds.trim(),
+          phone: newPhone.trim(),
+        }),
+      });
+      setNewName('');
+      setNewTitle('');
+      setNewCreds('');
+      setNewPhone('');
+      await loadTeam();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to add team member.');
+    }
   };
 
   const handleDeleteTeam = async (id: string) => {
     if (!vendorProfile) return;
-    deleteVendorTeamLocal(vendorProfile.id, id);
-    loadTeam();
+    setError('');
+    try {
+      await apiFetch(`/api/vendor/team/${id}`, { method: 'DELETE' });
+      await loadTeam();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to remove team member.');
+    }
   };
 
   return (
@@ -442,6 +555,7 @@ export function VendorSettingsPage() {
             <label className="block text-xs font-bold mb-1">{isAgency ? 'Brokerage Overview / Bio' : 'Vendor Overview / Bio'}</label>
             <textarea rows={3} value={bio} onChange={(e) => setBio(e.target.value)} className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
           </div>
+          {error && <div className="p-2.5 rounded-md bg-red-50 border border-red-200 text-red-700 text-xs font-bold">{error}</div>}
           {savedMsg && (
             <div className="text-xs font-bold text-[#16A34A] flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4" />

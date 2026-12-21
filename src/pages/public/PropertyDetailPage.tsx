@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -30,7 +30,6 @@ import { useApp } from '../../context/AppContext';
 import type { PropertyListing, VerificationStatus } from '../../shared/types';
 import { splitPropertyFeatures } from '../../shared/features';
 import { getVerificationMeta } from '../../shared/verification';
-import { createEnquiryLocal, getLocalPropertyDetail } from '../../lib/localStore';
 import { SafeImage } from '../../components/SafeImage';
 import { PropertyCard } from '../../components/PropertyCard';
 import { PriceDisplay } from '../../components/PriceDisplay';
@@ -51,6 +50,8 @@ interface VendorMeta {
 
 export function PropertyDetailPage() {
   const { idOrRef } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
   const { apiFetch, savedIds, toggleSaved, user } = useApp();
 
   const [property, setProperty] = useState<PropertyListing | null>(null);
@@ -73,31 +74,36 @@ export function PropertyDetailPage() {
   const [formErr, setFormErr] = useState('');
 
   useEffect(() => {
-    if (!idOrRef) return;
-    const local = getLocalPropertyDetail(idOrRef);
-    if (local) {
-      setProperty(local.property);
-      setVendor(local.vendor);
-      setSimilar(local.similar);
-      setActiveImage(0);
-      setError('');
-      setLoading(false);
-      return;
-    }
+    if (!user) return;
+    setFullName((curr) => curr || `${user.firstName} ${user.lastName}`.trim());
+    setEmail((curr) => curr || user.email);
+    setPhone((curr) => curr || user.phone);
+  }, [user]);
 
+  useEffect(() => {
+    if (!idOrRef) return;
+    let active = true;
     setLoading(true);
     setError('');
     apiFetch<{ property: PropertyListing; vendor: VendorMeta; similar: PropertyListing[] }>(
       `/api/public/properties/${idOrRef}`
     )
       .then((res) => {
+        if (!active) return;
         setProperty(res.property);
         setVendor(res.vendor);
-        setSimilar(res.similar);
+        setSimilar(res.similar || []);
         setActiveImage(0);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load property details.'))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load property details.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [idOrRef, apiFetch]);
 
   const handleBookInspection = async (e: React.FormEvent) => {
@@ -114,31 +120,15 @@ export function PropertyDetailPage() {
         ? 'Long-Term Rental Enquiry'
         : 'Property Inspection & Acquisition';
 
-    createEnquiryLocal({
-      propertyId: property.id,
-      vendorId: vendor.id,
-      seekerId: user?.id || null,
-      fullName,
-      email: email || 'buyer@trem.ng',
-      phone,
-      enquiryType: 'inspection',
-      inspectionDate,
-      inspectionSession,
-      tourPreference,
-      purpose: enquiryPurpose,
-      message: message || `Inspection booking for ${property.refCode} (${tourPreference})`,
-    });
-
     try {
-      await fetch('/api/public/enquiries', {
+      await apiFetch('/api/public/enquiries', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           propertyId: property.id,
           vendorId: vendor.id,
-          fullName,
-          email: email || 'buyer@trem.ng',
-          phone,
+          fullName: fullName.trim(),
+          email: email.trim(),
+          phone: phone.trim(),
           enquiryType: 'inspection',
           inspectionDate,
           inspectionSession,
@@ -147,17 +137,17 @@ export function PropertyDetailPage() {
           message: message || `Inspection booking for ${property.refCode} (${tourPreference})`,
         }),
       });
-    } catch {
-      // Already saved locally
+      setSubmittedMsg(
+        property.purpose === 'shortlet'
+          ? `Stay enquiry sent for ${property.refCode}. ${vendor.businessName} will confirm availability directly.`
+          : `Inspection slot requested for ${property.refCode}. ${vendor.businessName} has been notified.`
+      );
+      setMessage('');
+    } catch (err) {
+      setFormErr(err instanceof Error ? err.message : 'Unable to submit enquiry. Please check your details and try again.');
+    } finally {
+      setSubmitting(false);
     }
-
-    setSubmittedMsg(
-      property.purpose === 'shortlet'
-        ? `Stay enquiry sent for ${property.refCode}. ${vendor.businessName} will confirm availability directly.`
-        : `Inspection slot requested for ${property.refCode}. ${vendor.businessName} has been notified.`
-    );
-    setMessage('');
-    setSubmitting(false);
   };
 
   if (loading) {
@@ -223,7 +213,13 @@ export function PropertyDetailPage() {
           </button>
           <button
             type="button"
-            onClick={() => toggleSaved(property.id)}
+            onClick={async () => {
+              const ok = await toggleSaved(property.id);
+              if (!ok) {
+                const next = encodeURIComponent(location.pathname + location.search);
+                navigate(`/auth?mode=login&next=${next}`);
+              }
+            }}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border font-semibold ${
               isSaved ? 'bg-[#E8C547] border-[#E8C547] text-[#0B1B48]' : 'bg-white border-[#DCE3F0] text-[#0B1B48]'
             }`}
@@ -741,7 +737,7 @@ export function PropertyDetailPage() {
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder="e.g. Chief Emeka Adeleke"
+                placeholder="Your full name"
                 className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-xs"
               />
             </div>

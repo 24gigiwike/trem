@@ -4,17 +4,12 @@ import { Download, Megaphone, Pencil, PlusCircle, Search, Trash2 } from 'lucide-
 import { useApp } from '../../context/AppContext';
 import type { PropertyListing } from '../../shared/types';
 import { formatMoney } from '../../shared/commercial';
-import {
-  bulkUpdateVendorPropertiesLocal,
-  deleteVendorPropertyLocal,
-  getVendorPropertiesLocal,
-} from '../../lib/localStore';
 import { PortalShell } from '../../components/PortalShell';
 import { SafeImage } from '../../components/SafeImage';
 import { PriceDisplay } from '../../components/PriceDisplay';
 
 export function VendorPropertiesPage() {
-  const { vendorProfile } = useApp();
+  const { vendorProfile, apiFetch } = useApp();
   const [searchParams] = useSearchParams();
 
   const [properties, setProperties] = useState<PropertyListing[]>([]);
@@ -24,34 +19,57 @@ export function VendorPropertiesPage() {
   const [catFilter, setCatFilter] = useState('all');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [actionMsg, setActionMsg] = useState('');
+  const [error, setError] = useState('');
 
-  const loadProperties = () => {
+  const loadProperties = async () => {
     if (!vendorProfile) return;
-    setProperties(getVendorPropertiesLocal(vendorProfile.id));
-    setLoading(false);
+    setError('');
+    try {
+      const res = await apiFetch<{ properties: PropertyListing[] }>('/api/vendor/properties');
+      setProperties(res.properties || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load your properties.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     loadProperties();
-  }, [vendorProfile]);
+  }, [vendorProfile?.id]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const handleBulkAction = (action: 'mark_sold' | 'move_to_draft') => {
+  const handleBulkAction = async (action: 'mark_sold' | 'move_to_draft') => {
     if (!vendorProfile || selectedIds.length === 0) return;
-    bulkUpdateVendorPropertiesLocal(vendorProfile.id, selectedIds, action);
-    setActionMsg(`Updated ${selectedIds.length} listing(s).`);
-    setSelectedIds([]);
-    loadProperties();
+    setError('');
+    setActionMsg('');
+    try {
+      await apiFetch('/api/vendor/properties/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ propertyIds: selectedIds, action }),
+      });
+      setActionMsg(`Updated ${selectedIds.length} listing(s).`);
+      setSelectedIds([]);
+      await loadProperties();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Bulk update failed.');
+    }
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (!vendorProfile) return;
-    deleteVendorPropertyLocal(vendorProfile.id, id);
-    setActionMsg('Listing removed.');
-    loadProperties();
+    setError('');
+    setActionMsg('');
+    try {
+      await apiFetch(`/api/vendor/properties/${id}`, { method: 'DELETE' });
+      setActionMsg('Listing removed.');
+      await loadProperties();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to remove listing.');
+    }
   };
 
   const exportCsv = () => {
@@ -74,7 +92,7 @@ export function VendorPropertiesPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'trem-inventory.csv';
+    a.download = 'tremp-inventory.csv';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -200,6 +218,7 @@ export function VendorPropertiesPage() {
           </div>
         )}
 
+        {error && <div className="p-3 rounded-md bg-red-50 border border-red-200 text-red-700 text-xs font-bold">{error}</div>}
         {actionMsg && <div className="p-3 rounded-md bg-[#DCFCE7] text-[#15803D] text-xs font-bold">{actionMsg}</div>}
 
         {/* Inventory List */}

@@ -3,38 +3,71 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Bookmark, CheckCircle2, Compass, LogOut, MessageSquare, Search, User } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { EnquiryRecord, PropertyListing } from '../../shared/types';
-import { getSavedPropertiesLocal, getSeekerEnquiriesLocal } from '../../lib/localStore';
 import { PropertyCard } from '../../components/PropertyCard';
 
 export function SeekerPortalPage() {
-  const { user, savedIds, logout, updateProfile } = useApp();
+  const { user, savedIds, logout, updateProfile, apiFetch } = useApp();
   const navigate = useNavigate();
 
   const [tab, setTab] = useState<'overview' | 'saved' | 'enquiries' | 'profile'>('overview');
   const [savedProps, setSavedProps] = useState<PropertyListing[]>([]);
   const [enquiries, setEnquiries] = useState<EnquiryRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const [firstName, setFirstName] = useState(user?.firstName || '');
   const [lastName, setLastName] = useState(user?.lastName || '');
   const [phone, setPhone] = useState(user?.phone || '');
+  const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState('');
+  const [profileErr, setProfileErr] = useState('');
 
   useEffect(() => {
-    if (user) {
-      setFirstName(user.firstName);
-      setLastName(user.lastName);
-      setPhone(user.phone);
-    }
-    setSavedProps(getSavedPropertiesLocal(user));
-    setEnquiries(getSeekerEnquiriesLocal(user));
-    setLoading(false);
-  }, [user, savedIds]);
+    if (!user) return;
+    setFirstName(user.firstName);
+    setLastName(user.lastName);
+    setPhone(user.phone);
+  }, [user]);
 
-  const handleProfileSave = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    setLoading(true);
+    setLoadError('');
+    Promise.all([
+      apiFetch<{ saved: PropertyListing[] }>('/api/seeker/saved'),
+      apiFetch<{ enquiries: EnquiryRecord[] }>('/api/seeker/enquiries'),
+    ])
+      .then(([savedRes, enqRes]) => {
+        if (!active) return;
+        setSavedProps(savedRes.saved || []);
+        setEnquiries(enqRes.enquiries || []);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setLoadError(err instanceof Error ? err.message : 'Unable to load your dashboard data.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id, savedIds, apiFetch]);
+
+  const handleProfileSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateProfile({ firstName, lastName, phone });
-    setProfileMsg('Profile details saved locally.');
+    setSavingProfile(true);
+    setProfileMsg('');
+    setProfileErr('');
+    try {
+      await updateProfile({ firstName, lastName, phone });
+      setProfileMsg('Profile details saved.');
+    } catch (err) {
+      setProfileErr(err instanceof Error ? err.message : 'Unable to update profile.');
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
   if (!user) {
@@ -98,6 +131,10 @@ export function SeekerPortalPage() {
           );
         })}
       </div>
+
+      {loadError && (
+        <div className="p-3 rounded-md bg-red-50 border border-red-200 text-xs font-semibold text-red-700">{loadError}</div>
+      )}
 
       {tab === 'overview' && (
         <div className="space-y-6">
@@ -253,14 +290,19 @@ export function SeekerPortalPage() {
               className="w-full px-3 py-2 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
             />
           </div>
+          {profileErr && (
+            <div className="p-2.5 rounded-md bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+              {profileErr}
+            </div>
+          )}
           {profileMsg && (
             <div className="p-2.5 rounded-md bg-[#DCFCE7] text-[#15803D] text-xs font-semibold flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4" />
               <span>{profileMsg}</span>
             </div>
           )}
-          <button type="submit" className="px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold">
-            Save Profile Changes
+          <button type="submit" disabled={savingProfile} className="px-5 py-2.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold disabled:opacity-60">
+            {savingProfile ? 'Saving...' : 'Save Profile Changes'}
           </button>
         </form>
       )}

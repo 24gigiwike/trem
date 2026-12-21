@@ -23,12 +23,16 @@ async function startServer() {
     })
   );
 
-  // Serve locally uploaded files safely
+  // Serve public property media only (verification documents are stored privately and never served statically)
   const uploadsDir = path.resolve(process.cwd(), 'uploads');
   if (!fs.existsSync(uploadsDir)) {
     fs.mkdirSync(uploadsDir, { recursive: true });
   }
-  app.use('/uploads', express.static(uploadsDir));
+  const privateKycDir = path.resolve(process.cwd(), 'private_uploads', 'kyc');
+  if (!fs.existsSync(privateKycDir)) {
+    fs.mkdirSync(privateKycDir, { recursive: true });
+  }
+  app.use('/uploads', express.static(uploadsDir, { index: false, dotfiles: 'ignore' }));
 
   // Mount backend API routes
   app.use('/api', createApiRouter());
@@ -48,11 +52,11 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`TREM server listening on http://0.0.0.0:${PORT}`);
+    console.log(`TREMP server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start TREM server:', err);
+  console.error('Failed to start TREMP server:', err);
   process.exit(1);
 });

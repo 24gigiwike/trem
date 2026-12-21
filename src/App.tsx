@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { MotionConfig } from 'motion/react';
 import { AppProvider, useApp } from './context/AppContext';
 import { PublicShell } from './components/PublicShell';
@@ -42,34 +42,83 @@ function ScrollManager() {
   return null;
 }
 
-function RequireAuth({ children }: { children: React.ReactNode }) {
-  const { user, ensureOpenRole } = useApp();
+function SessionLoadingFallback() {
+  return (
+    <div className="min-h-screen bg-[#F4F6FA] flex items-center justify-center p-6">
+      <div className="w-full max-w-md h-36 rounded-lg bg-white border border-[#DCE3F0] animate-pulse" />
+    </div>
+  );
+}
 
-  useEffect(() => {
-    if (!user) {
-      ensureOpenRole('seeker');
-    }
-  }, [user, ensureOpenRole]);
+function RequireAuth({ children }: { children: React.ReactNode }) {
+  const { user, loadingSession } = useApp();
+  const location = useLocation();
+
+  if (loadingSession) {
+    return <SessionLoadingFallback />;
+  }
+
+  if (!user) {
+    const next = encodeURIComponent(`${location.pathname}${location.search}`);
+    return <Navigate to={`/auth?mode=login&next=${next}`} replace />;
+  }
 
   return <>{children}</>;
 }
 
 function RequireVendor({ children }: { children: React.ReactNode }) {
-  const { user, vendorProfile, ensureOpenRole } = useApp();
+  const { user, vendorProfile, loadingSession, refreshSession, logout } = useApp();
+  const location = useLocation();
 
-  useEffect(() => {
-    if (!user || (user.role !== 'vendor' && user.role !== 'agency')) {
-      ensureOpenRole('agency');
-    }
-  }, [user, ensureOpenRole]);
+  if (loadingSession) {
+    return <SessionLoadingFallback />;
+  }
 
-  if (!user || !vendorProfile || (user.role !== 'vendor' && user.role !== 'agency')) {
+  if (!user) {
+    const next = encodeURIComponent(`${location.pathname}${location.search}`);
+    return <Navigate to={`/auth?mode=login&role=agency&next=${next}`} replace />;
+  }
+
+  if (user.role === 'seeker') {
+    return <Navigate to="/seeker" replace />;
+  }
+
+  if (user.role === 'admin') {
+    return <Navigate to="/admin" replace />;
+  }
+
+  if (!vendorProfile) {
     return (
       <div className="min-h-screen bg-[#F4F6FA] flex items-center justify-center p-6">
-        <div className="w-full max-w-md h-40 rounded-lg bg-white border border-[#DCE3F0] animate-pulse" />
+        <div className="w-full max-w-md rounded-lg bg-white border border-[#DCE3F0] p-6 text-center space-y-4">
+          <h1 className="font-display font-bold text-lg text-[#0B1B48]">Business Profile Unavailable</h1>
+          <p className="text-xs text-[#5A6782]">
+            We could not load the workspace profile linked to your account. Refresh to retry or sign out and back in.
+          </p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => refreshSession()}
+              className="px-4 py-2 rounded-md bg-[#0B1B48] text-white text-xs font-bold"
+            >
+              Retry
+            </button>
+            <Link to="/" className="px-4 py-2 rounded-md bg-[#EEF2FA] text-[#0B1B48] text-xs font-bold">
+              Return Home
+            </Link>
+            <button
+              type="button"
+              onClick={() => logout()}
+              className="px-4 py-2 rounded-md border border-[#DCE3F0] text-[#5A6782] text-xs font-bold"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
+
   return <>{children}</>;
 }
 
@@ -115,6 +164,7 @@ function AppRoutes() {
             </PublicShell>
           }
         />
+        <Route path="/properties" element={<Navigate to="/explore" replace />} />
         <Route
           path="/properties/:idOrRef"
           element={
@@ -173,9 +223,12 @@ function AppRoutes() {
             </PublicShell>
           }
         />
+        <Route path="/account" element={<Navigate to="/seeker" replace />} />
 
         {/* Authentication & Onboarding Gateway */}
         <Route path="/auth" element={<AuthGatewayPage />} />
+        <Route path="/login" element={<Navigate to="/auth?mode=login" replace />} />
+        <Route path="/signup" element={<Navigate to="/auth/register" replace />} />
         <Route path="/auth/register" element={<RegisterPage />} />
 
         {/* Vendor & Agency Workspace */}
@@ -187,6 +240,7 @@ function AppRoutes() {
             </RequireVendor>
           }
         />
+        <Route path="/vendor/dashboard" element={<Navigate to="/vendor" replace />} />
         <Route
           path="/vendor/properties"
           element={

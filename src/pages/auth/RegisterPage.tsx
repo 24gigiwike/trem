@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Eye, EyeOff, PhoneCall, ShieldCheck } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import type { PublicAccountRole } from '../../lib/localStore';
+import { useApp, type PublicAccountRole } from '../../context/AppContext';
 import { TremLogo } from '../../components/TremLogo';
 
 export function RegisterPage() {
@@ -12,7 +11,7 @@ export function RegisterPage() {
     rawRole === 'seeker' || rawRole === 'vendor' || rawRole === 'agency' ? rawRole : 'agency';
   const [role, setRole] = useState<PublicAccountRole>(initialRole);
 
-  const { registerOpen } = useApp();
+  const { register } = useApp();
   const navigate = useNavigate();
 
   const [firstName, setFirstName] = useState('');
@@ -21,15 +20,16 @@ export function RegisterPage() {
   const [phone, setPhone] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [representativeRole, setRepresentativeRole] = useState('Principal Broker / Managing Director');
-  const [passwordVisual, setPasswordVisual] = useState('');
-  const [confirmPasswordVisual, setConfirmPasswordVisual] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [acceptTerms, setAcceptTerms] = useState(true);
   const [acceptPrivacy, setAcceptPrivacy] = useState(true);
 
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const handleRegister = (e: React.FormEvent) => {
+  const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firstName.trim() || !lastName.trim()) {
       setError('Please enter your first and last name.');
@@ -47,30 +47,42 @@ export function RegisterPage() {
       setError('Please provide your business or agency name.');
       return;
     }
+    if (password.length < 8) {
+      setError('Please choose a password with at least 8 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
     if (!acceptTerms || !acceptPrivacy) {
       setError('You must accept the TREMP Terms of Service and Privacy Policy.');
       return;
     }
 
+    setSubmitting(true);
     setError('');
-    // Clear visual password fields without storing or transmitting them
-    setPasswordVisual('');
-    setConfirmPasswordVisual('');
+    try {
+      const createdUser = await register({
+        firstName,
+        lastName,
+        email,
+        phone,
+        password,
+        role,
+        businessName: role !== 'seeker' ? businessName : undefined,
+        representativeRole: role !== 'seeker' ? representativeRole : undefined,
+      });
 
-    registerOpen({
-      firstName,
-      lastName,
-      email,
-      phone,
-      role,
-      businessName: role !== 'seeker' ? businessName : undefined,
-      representativeRole: role !== 'seeker' ? representativeRole : undefined,
-    });
-
-    if (role === 'seeker') {
-      navigate('/seeker');
-    } else {
-      navigate('/vendor');
+      if (createdUser.role === 'seeker') {
+        navigate('/seeker');
+      } else {
+        navigate('/vendor');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create your account.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -139,7 +151,7 @@ export function RegisterPage() {
                         required
                         value={firstName}
                         onChange={(e) => setFirstName(e.target.value)}
-                        placeholder="e.g. Babatunde"
+                        placeholder="First name"
                         className="w-full px-3 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                       />
                     </div>
@@ -150,7 +162,7 @@ export function RegisterPage() {
                         required
                         value={lastName}
                         onChange={(e) => setLastName(e.target.value)}
-                        placeholder="e.g. Adeleke"
+                        placeholder="Last name"
                         className="w-full px-3 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                       />
                     </div>
@@ -214,17 +226,19 @@ export function RegisterPage() {
                 </div>
 
                 <div className="space-y-4">
-                  <h2 className="font-display font-bold text-sm text-[#0B1B48]">Portal Preferences</h2>
+                  <h2 className="font-display font-bold text-sm text-[#0B1B48]">Account Security</h2>
 
                   <div>
-                    <label className="block text-xs font-bold mb-1">Access Passphrase (Optional)</label>
+                    <label className="block text-xs font-bold mb-1">Password *</label>
                     <div className="relative">
                       <input
                         type={showPwd ? 'text' : 'password'}
-                        value={passwordVisual}
-                        onChange={(e) => setPasswordVisual(e.target.value)}
-                        placeholder="Optional visual passphrase"
-                        autoComplete="off"
+                        required
+                        minLength={8}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Minimum 8 characters"
+                        autoComplete="new-password"
                         className="w-full px-3 py-2.5 pr-10 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                       />
                       <button
@@ -238,19 +252,21 @@ export function RegisterPage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold mb-1">Confirm Passphrase (Optional)</label>
+                    <label className="block text-xs font-bold mb-1">Confirm Password *</label>
                     <input
                       type="password"
-                      value={confirmPasswordVisual}
-                      onChange={(e) => setConfirmPasswordVisual(e.target.value)}
-                      placeholder="Optional visual confirmation"
-                      autoComplete="off"
+                      required
+                      minLength={8}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter your password"
+                      autoComplete="new-password"
                       className="w-full px-3 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                     />
                   </div>
 
                   <div className="p-3 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-xs text-[#5A6782]">
-                    Your profile details are saved locally in this browser so your selected workspace persists across reloads. New vendor and agency profiles start as Unverified until KYC documents are submitted and reviewed. Passphrases are never stored or transmitted.
+                    Your account is created securely with your own profile and workspace. New vendor and agency profiles start as Unverified until verification documents are submitted and reviewed.
                   </div>
 
                   <div className="space-y-2 pt-2 text-xs text-[#334155]">
@@ -274,9 +290,10 @@ export function RegisterPage() {
                 </Link>
                 <button
                   type="submit"
-                  className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-md bg-[#E8C547] hover:bg-[#D9B330] text-[#0B1B48] text-xs font-bold whitespace-nowrap"
+                  disabled={submitting}
+                  className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-md bg-[#E8C547] hover:bg-[#D9B330] text-[#0B1B48] text-xs font-bold whitespace-nowrap disabled:opacity-60"
                 >
-                  <span>Continue to Workspace</span>
+                  <span>{submitting ? 'Creating Account...' : 'Create Account & Continue'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>

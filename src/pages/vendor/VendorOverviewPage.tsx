@@ -9,7 +9,6 @@ import {
   PROMOTION_PACKAGES,
 } from '../../shared/commercial';
 import { getVerificationMeta } from '../../shared/verification';
-import { getVendorOverviewLocal, updateVendorEnquiryStatusLocal } from '../../lib/localStore';
 import { PortalShell } from '../../components/PortalShell';
 import { SafeImage } from '../../components/SafeImage';
 import { PriceDisplay } from '../../components/PriceDisplay';
@@ -33,31 +32,49 @@ interface VendorOverviewData {
 }
 
 export function VendorOverviewPage() {
-  const { vendorProfile } = useApp();
+  const { vendorProfile, user, apiFetch } = useApp();
   const [data, setData] = useState<VendorOverviewData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  const loadOverview = () => {
+  const loadOverview = async () => {
     if (!vendorProfile) return;
-    setData(getVendorOverviewLocal(vendorProfile.id));
-    setLoading(false);
+    setError('');
+    try {
+      const res = await apiFetch<VendorOverviewData>('/api/vendor/overview');
+      setData(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load workspace overview.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     loadOverview();
-  }, [vendorProfile]);
+  }, [vendorProfile?.id]);
 
-  const markLeadResponded = (leadId: string) => {
+  const markLeadResponded = async (leadId: string) => {
     if (!vendorProfile) return;
-    updateVendorEnquiryStatusLocal(vendorProfile.id, leadId, 'responded');
-    loadOverview();
+    try {
+      await apiFetch(`/api/vendor/enquiries/${leadId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'responded' }),
+      });
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update enquiry status.');
+    }
   };
 
-  const verStatus = vendorProfile?.verificationStatus || 'unverified';
+  const verStatus = data?.vendor?.verificationStatus || vendorProfile?.verificationStatus || 'unverified';
   const verMeta = getVerificationMeta(verStatus);
 
   return (
     <PortalShell title="Overview">
+      {error && (
+        <div className="mb-4 p-3 rounded-md bg-red-50 border border-red-200 text-xs font-semibold text-red-700">{error}</div>
+      )}
       {loading || !data ? (
         <div className="space-y-4">
           <div className="h-36 rounded-lg bg-white border border-[#DCE3F0] animate-pulse" />
@@ -111,7 +128,7 @@ export function VendorOverviewPage() {
                 </span>
               </div>
               <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-[#0B1B48]">
-                Welcome back, {vendorProfile?.businessName}
+                Welcome back, {data.vendor?.businessName || vendorProfile?.businessName || user?.firstName}
               </h1>
               <p className="text-xs sm:text-sm text-[#5A6782] mt-1">
                 Centralized operational workspace for your verified inventory, buyer leads, and listing promotions.

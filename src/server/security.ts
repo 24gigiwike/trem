@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
+import type { Request, Response } from 'express';
 
 const RUNTIME_SESSION_SECRET = process.env.TREM_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const RUNTIME_WEBHOOK_SECRET = process.env.TREM_WEBHOOK_SECRET || crypto.randomBytes(32).toString('hex');
@@ -60,6 +61,71 @@ export function safeUploadPath(baseDir: string, fileName: string): string | null
   return resolvedTarget;
 }
 
+export const SESSION_COOKIE_NAME = 'tremp_session';
+
 export function getAdminPasscodeFromEnv(): string {
-  return (process.env.TREM_ADMIN_PASSCODE || '').trim();
+  return (process.env.TREM_ADMIN_PASSCODE || process.env.TREMP_ADMIN_PASSCODE || '').trim();
+}
+
+export function parseCookies(req: Request): Record<string, string> {
+  const header = req.headers.cookie;
+  if (!header) return {};
+  const result: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      result[key] = decodeURIComponent(val);
+    } catch {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+export function setSessionCookie(req: Request, res: Response, token: string, maxAgeSeconds = 7 * 24 * 60 * 60): void {
+  const isSecure = req.secure || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production';
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${maxAgeSeconds}`,
+    isSecure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (isSecure) {
+    parts.push('Secure', 'Partitioned');
+  }
+  res.append('Set-Cookie', parts.join('; '));
+}
+
+export function clearSessionCookie(req: Request, res: Response): void {
+  const isSecure = req.secure || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production';
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=0',
+    isSecure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (isSecure) {
+    parts.push('Secure', 'Partitioned');
+  }
+  res.append('Set-Cookie', parts.join('; '));
+}
+
+export function hasValidCsrfOrigin(req: Request): boolean {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
+  if (req.headers['x-requested-with'] === 'TREMP-Client') return true;
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+    return Boolean(expectedHost && originHost === expectedHost);
+  } catch {
+    return false;
+  }
 }

@@ -17,7 +17,6 @@ import {
   Home,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { getNotificationsLocal, markAllNotificationsReadLocal } from '../lib/localStore';
 import { TremLogo } from './TremLogo';
 import { getVerificationMeta } from '../shared/verification';
 import type { NotificationItem } from '../shared/types';
@@ -29,24 +28,36 @@ export function PortalShell({
   children: React.ReactNode;
   title?: string;
 }) {
-  const { user, vendorProfile, subscription, logout, unreadNotifications, refreshSession } = useApp();
+  const { user, vendorProfile, subscription, logout, unreadNotifications, refreshSession, apiFetch } = useApp();
   const navigate = useNavigate();
   const [searchTerm, setSearchTerm] = useState('');
   const [showNotifs, setShowNotifs] = useState(false);
   const [notifs, setNotifs] = useState<NotificationItem[]>([]);
 
   useEffect(() => {
-    if (showNotifs && user) {
-      setNotifs(getNotificationsLocal(user.id));
-    }
-  }, [showNotifs, user]);
+    if (!showNotifs || !user) return;
+    let active = true;
+    apiFetch<{ notifications: NotificationItem[] }>('/api/notifications')
+      .then((res) => {
+        if (active) setNotifs(res.notifications || []);
+      })
+      .catch(() => {
+        if (active) setNotifs([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [showNotifs, user, apiFetch]);
 
   const handleMarkRead = async () => {
-    if (user) {
-      markAllNotificationsReadLocal(user.id);
+    if (!user) return;
+    try {
+      await apiFetch('/api/notifications/read-all', { method: 'POST' });
+      setNotifs((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      await refreshSession();
+    } catch {
+      // Leave unread state unchanged if request fails
     }
-    await refreshSession();
-    setNotifs((prev) => prev.map((n) => ({ ...n, isRead: true })));
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -112,7 +123,15 @@ export function PortalShell({
           })}
         </nav>
 
-        <div className="p-4 border-t border-[#DCE3F0]">
+        <div className="p-4 border-t border-[#DCE3F0] space-y-2.5">
+          {user && (
+            <div className="px-2">
+              <div className="text-xs font-bold text-[#0B1B48] truncate">
+                {user.firstName} {user.lastName}
+              </div>
+              <div className="text-[11px] text-[#5A6782] truncate">{user.email}</div>
+            </div>
+          )}
           {vendorProfile && (
             <Link
               to={`/agencies/${vendorProfile.slug}`}

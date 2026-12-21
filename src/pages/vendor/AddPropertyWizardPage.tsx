@@ -16,7 +16,6 @@ import {
   normalizeFeaturesList,
   splitPropertyFeatures,
 } from '../../shared/features';
-import { getVendorPropertyByIdLocal, saveVendorPropertyLocal } from '../../lib/localStore';
 import { PortalShell } from '../../components/PortalShell';
 import { SafeImage } from '../../components/SafeImage';
 import { PriceDisplay } from '../../components/PriceDisplay';
@@ -58,7 +57,7 @@ const COUNTRY_SUGGESTIONS = [
 ];
 
 export function AddPropertyWizardPage() {
-  const { vendorProfile, subscription, user } = useApp();
+  const { vendorProfile, subscription, user, apiFetch } = useApp();
   const [searchParams] = useSearchParams();
   const editId = searchParams.get('edit');
   const navigate = useNavigate();
@@ -126,48 +125,58 @@ export function AddPropertyWizardPage() {
 
   useEffect(() => {
     if (!editId) return;
-    const p = getVendorPropertyByIdLocal(editId);
-    if (!p) return;
-    setTitle(p.title);
-    setPurpose(p.purpose);
-    setCategory(p.category);
-    setSubcategory(p.subcategory);
-    setDescription(p.description);
-    setAddress(p.address);
-    setCorridor(p.corridor);
-    setLga(p.lga);
-    setCity(p.city);
-    setState(p.state);
-    setCountry(p.country || 'Nigeria');
-    setLatitude(p.latitude);
-    setLongitude(p.longitude);
-    setBeaconRef(p.beaconRef);
-    setBedrooms(p.bedrooms);
-    setBathrooms(p.bathrooms);
-    setAreaSqm(p.areaSqm);
-    setGarageBays(p.garageBays);
-    setYearBuilt(p.yearBuilt);
-    setSmartIot(p.smartIot);
-    setPriceNgn(p.priceNgn);
-    setPriceUnit(p.priceUnit);
-    if (p.shortletDetails) {
-      setMaxGuests(p.shortletDetails.maxGuests || 4);
-      setMinStayNights(p.shortletDetails.minStayNights || 1);
-      setCheckInTime(p.shortletDetails.checkInTime || '2:00 PM');
-      setCheckOutTime(p.shortletDetails.checkOutTime || '12:00 PM');
-      setAvailableFrom(p.shortletDetails.availableFrom || '');
-      setAvailableTo(p.shortletDetails.availableTo || '');
-      setAvailabilityNote(p.shortletDetails.availabilityNote || '');
-      setWeeklyRateNgn(p.shortletDetails.weeklyRateNgn ? String(p.shortletDetails.weeklyRateNgn) : '');
-      setMonthlyRateNgn(p.shortletDetails.monthlyRateNgn ? String(p.shortletDetails.monthlyRateNgn) : '');
-    }
-    setTitleDocType(p.titleDocType);
-    setSurveyPlanNo(p.surveyPlanNo);
-    setBureauFileNo(p.bureauFileNo);
-    setFeatures(normalizeFeaturesList(p.features, p.amenities));
-    setImages(p.images);
-    setVideoUrl(p.videoUrl);
-  }, [editId]);
+    let active = true;
+    setError('');
+    apiFetch<{ property: import('../../shared/types').PropertyListing }>(`/api/vendor/properties/${editId}`)
+      .then(({ property: p }) => {
+        if (!active || !p) return;
+        setTitle(p.title);
+        setPurpose(p.purpose);
+        setCategory(p.category);
+        setSubcategory(p.subcategory);
+        setDescription(p.description);
+        setAddress(p.address);
+        setCorridor(p.corridor);
+        setLga(p.lga);
+        setCity(p.city);
+        setState(p.state);
+        setCountry(p.country || 'Nigeria');
+        setLatitude(p.latitude);
+        setLongitude(p.longitude);
+        setBeaconRef(p.beaconRef);
+        setBedrooms(p.bedrooms);
+        setBathrooms(p.bathrooms);
+        setAreaSqm(p.areaSqm);
+        setGarageBays(p.garageBays);
+        setYearBuilt(p.yearBuilt);
+        setSmartIot(p.smartIot);
+        setPriceNgn(p.priceNgn);
+        setPriceUnit(p.priceUnit);
+        if (p.shortletDetails) {
+          setMaxGuests(p.shortletDetails.maxGuests || 4);
+          setMinStayNights(p.shortletDetails.minStayNights || 1);
+          setCheckInTime(p.shortletDetails.checkInTime || '2:00 PM');
+          setCheckOutTime(p.shortletDetails.checkOutTime || '12:00 PM');
+          setAvailableFrom(p.shortletDetails.availableFrom || '');
+          setAvailableTo(p.shortletDetails.availableTo || '');
+          setAvailabilityNote(p.shortletDetails.availabilityNote || '');
+          setWeeklyRateNgn(p.shortletDetails.weeklyRateNgn ? String(p.shortletDetails.weeklyRateNgn) : '');
+          setMonthlyRateNgn(p.shortletDetails.monthlyRateNgn ? String(p.shortletDetails.monthlyRateNgn) : '');
+        }
+        setTitleDocType(p.titleDocType);
+        setSurveyPlanNo(p.surveyPlanNo);
+        setBureauFileNo(p.bureauFileNo);
+        setFeatures(normalizeFeaturesList(p.features, p.amenities));
+        setImages(p.images);
+        setVideoUrl(p.videoUrl);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load listing for editing.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [editId, apiFetch]);
 
   const healthScore = useMemo(() => {
     let score = 20;
@@ -193,9 +202,17 @@ export function AddPropertyWizardPage() {
         reader.onerror = () => reject(new Error('Failed to read file'));
         reader.readAsDataURL(file);
       });
-      setImages((prev) => [...prev, base64]);
+      const res = await apiFetch<{ fileUrl: string }>('/api/uploads', {
+        method: 'POST',
+        body: JSON.stringify({
+          fileName: file.name,
+          mimeType: file.type,
+          dataBase64: base64,
+        }),
+      });
+      setImages((prev) => [...prev, res.fileUrl]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to attach photo.');
+      setError(err instanceof Error ? err.message : 'Unable to upload photo.');
     } finally {
       setUploading(false);
     }
@@ -285,7 +302,7 @@ export function AddPropertyWizardPage() {
     }
   };
 
-  const saveProperty = (submitForReview: boolean) => {
+  const saveProperty = async (submitForReview: boolean) => {
     if (!title.trim() || title.trim().length < 5) {
       setError('Please provide a descriptive Property Title (at least 5 characters) in Step 1.');
       setStep(1);
@@ -317,8 +334,7 @@ export function AddPropertyWizardPage() {
           }
         : null;
 
-    saveVendorPropertyLocal(vendorProfile, user, {
-      id: editId || undefined,
+    const payload = {
       title: title.trim(),
       purpose,
       category,
@@ -350,15 +366,32 @@ export function AddPropertyWizardPage() {
       images,
       videoUrl,
       submitForReview,
-    });
+    };
 
-    setSuccessMsg(
-      submitForReview
-        ? 'Property published locally to your marketplace inventory.'
-        : 'Property draft saved cleanly to your local inventory.'
-    );
-    setSaving(false);
-    setTimeout(() => navigate('/vendor/properties'), 600);
+    try {
+      if (editId) {
+        await apiFetch(`/api/vendor/properties/${editId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+      } else {
+        await apiFetch('/api/vendor/properties', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      }
+
+      setSuccessMsg(
+        submitForReview
+          ? 'Property submitted for marketplace review.'
+          : 'Property draft saved to your account.'
+      );
+      setTimeout(() => navigate('/vendor/properties'), 600);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save property listing.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -1172,7 +1205,7 @@ export function AddPropertyWizardPage() {
                     Plan: <strong className="uppercase">{subscription ? subscription.planCode : 'standard'}</strong>
                   </p>
                   <p className="text-[#5A6782]">
-                    Publishing saves this listing to your local browser marketplace inventory so you can preview it immediately in Explore and your Agency Microsite.
+                    Save as Draft at any time. Submitting for publication requires an active subscription plan and approved KYC verification.
                   </p>
                 </div>
               </div>

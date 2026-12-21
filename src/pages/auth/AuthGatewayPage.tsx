@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Building2, CheckCircle2, KeyRound, Search, ShieldCheck } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
+import { useApp, type PublicAccountRole } from '../../context/AppContext';
 import type { UserAccount } from '../../shared/types';
-import type { PublicAccountRole } from '../../lib/localStore';
 import { TremLogo } from '../../components/TremLogo';
 
 export function AuthGatewayPage() {
@@ -16,46 +15,51 @@ export function AuthGatewayPage() {
   const [mode, setMode] = useState<'select' | 'login'>(initialMode);
   const [selectedRole, setSelectedRole] = useState<PublicAccountRole>(initialRole);
 
-  const { signInOpen } = useApp();
+  const { login } = useApp();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
-  const [fullName, setFullName] = useState('');
-  const [passwordVisual, setPasswordVisual] = useState('');
+  const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [authError, setAuthError] = useState('');
 
   const nextUrl = searchParams.get('next');
 
   const routeAfterAccess = (user: UserAccount) => {
-    if (nextUrl && nextUrl.startsWith('/')) {
-      navigate(nextUrl);
+    const safeNext =
+      nextUrl && nextUrl.startsWith('/') && !nextUrl.startsWith('//') ? nextUrl : null;
+    if (user.role === 'admin') {
+      navigate(safeNext && safeNext.startsWith('/admin') ? safeNext : '/admin');
       return;
     }
-    if (user.role === 'seeker') navigate('/seeker');
-    else navigate('/vendor');
+    if (user.role === 'seeker') {
+      navigate(safeNext && !safeNext.startsWith('/vendor') && !safeNext.startsWith('/admin') ? safeNext : '/seeker');
+      return;
+    }
+    navigate(safeNext && !safeNext.startsWith('/admin') ? safeNext : '/vendor');
   };
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
       setAuthError('Please enter a valid email address.');
       return;
     }
+    if (!password) {
+      setAuthError('Please enter your password.');
+      return;
+    }
 
+    setSubmitting(true);
     setAuthError('');
-    const parts = fullName.trim().split(/\s+/).filter(Boolean);
-    const firstName = parts[0] || undefined;
-    const lastName = parts.length > 1 ? parts.slice(1).join(' ') : undefined;
-
-    // Establish local session without transmitting or storing any password
-    setPasswordVisual('');
-    const localUser = signInOpen({
-      email: trimmedEmail,
-      role: selectedRole,
-      firstName,
-      lastName,
-    });
-    routeAfterAccess(localUser);
+    try {
+      const authedUser = await login(trimmedEmail, password);
+      routeAfterAccess(authedUser);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Invalid email or password.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -67,7 +71,7 @@ export function AuthGatewayPage() {
           </Link>
           <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#5A6782]">
             <ShieldCheck className="w-3.5 h-3.5 text-[#1B3688]" />
-            <span>Open Access Marketplace Portal</span>
+            <span>TREMP Account Portal</span>
           </span>
         </div>
 
@@ -274,24 +278,11 @@ export function AuthGatewayPage() {
             <div>
               <h2 className="font-display font-extrabold text-2xl text-[#0B1B48]">Sign In to TREMP Portal</h2>
               <p className="text-xs text-[#5A6782] mt-1">
-                Enter your details and choose your workspace category for immediate portal access.
+                Sign in with your registered email and password. You will be taken straight to your personal account workspace.
               </p>
             </div>
 
             <form onSubmit={handleLogin} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-[#0B1B48] mb-1">Account Category</label>
-                <select
-                  value={selectedRole}
-                  onChange={(e) => setSelectedRole(e.target.value as PublicAccountRole)}
-                  className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm font-semibold text-[#0B1B48]"
-                >
-                  <option value="seeker">Property Seeker & Buyer</option>
-                  <option value="vendor">Independent Vendor & Landlord</option>
-                  <option value="agency">Real Estate Agency & Brokerage</option>
-                </select>
-              </div>
-
               <div>
                 <label className="block text-xs font-bold text-[#0B1B48] mb-1">Email Address *</label>
                 <input
@@ -300,29 +291,20 @@ export function AuthGatewayPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@company.com"
+                  autoComplete="email"
                   className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#0B1B48] mb-1">Full Name (Optional)</label>
-                <input
-                  type="text"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="e.g. Babatunde Adeleke"
-                  className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#0B1B48] mb-1">Passphrase (Optional)</label>
+                <label className="block text-xs font-bold text-[#0B1B48] mb-1">Password *</label>
                 <input
                   type="password"
-                  value={passwordVisual}
-                  onChange={(e) => setPasswordVisual(e.target.value)}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  autoComplete="off"
+                  autoComplete="current-password"
                   className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                 />
               </div>
@@ -331,9 +313,10 @@ export function AuthGatewayPage() {
 
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-md bg-[#0B1B48] hover:bg-[#1B3688] text-white text-xs font-bold"
+                disabled={submitting}
+                className="w-full py-2.5 rounded-md bg-[#0B1B48] hover:bg-[#1B3688] text-white text-xs font-bold disabled:opacity-60"
               >
-                Enter {selectedRole === 'seeker' ? 'Seeker Dashboard' : selectedRole === 'vendor' ? 'Vendor Workspace' : 'Agency Workspace'}
+                {submitting ? 'Signing In...' : 'Sign In to My Account'}
               </button>
             </form>
 

@@ -1,0 +1,1086 @@
+# TREMP — COMPLETE PRODUCT RESTRUCTURING, AUTHENTICATION, VENDOR VERIFICATION & SUBSCRIPTION IMPLEMENTATION
+
+We are restructuring TREMP (formerly TREM), a real estate marketplace, into a coherent, functioning, responsive web application.
+
+This is not a request to generate another collection of disconnected UI screens. The objective is to connect the entire product into a logical, usable application with working registration, login, account management, vendor onboarding, property listings, subscription management, listing promotions and verification workflows.
+
+**Treat this as an existing production-oriented project. Inspect the current codebase and preserve working functionality wherever possible. Do not start a new project or unnecessarily rebuild existing components.**
+
+---
+
+# PART 1 — PRODUCT IDENTITY AND DESIGN
+
+## 1. Official branding
+
+The official product name is TREMP.
+
+The previous name, TREM, must no longer appear in customer-facing interfaces.
+
+New official logo:
+[INSERT NEW TREMP LOGO URL HERE]
+
+Apply the logo consistently across:
+- Desktop and mobile navigation.
+- Authentication pages.
+- Vendor dashboards.
+- Property pages.
+- Onboarding.
+- Footer.
+- Browser branding and favicon, where applicable.
+- Splash screen.
+
+Do not recreate or reinterpret the supplied logo.
+
+## 2. Splash screen
+
+Create a full-screen splash screen with:
+- Pure white background (#FFFFFF).
+- Official TREMP logo centred horizontally and vertically.
+- Subtle logo fade-in.
+- No slogans, buttons, illustrations or unnecessary decorations.
+- Smooth transition into the application after initial loading.
+- Responsive behaviour across desktop and mobile.
+
+Do not introduce an artificial loading delay.
+
+## 3. Existing design system
+
+Preserve the existing approved TREMP visual identity, colour palette, typography and components.
+
+Maintain a premium, modern, trustworthy real estate marketplace aesthetic.
+
+The product must be responsive across:
+- Desktop.
+- Laptop.
+- Tablet.
+- Mobile.
+- Small mobile screens.
+
+Do not introduce a completely new design direction.
+
+---
+
+# PART 2 — APPLICATION ARCHITECTURE
+
+Restructure the existing application into connected functional areas.
+
+The product should have the following major sections:
+
+1. Public Marketplace.
+2. Authentication.
+3. Property Seeker Accounts.
+4. Vendor Registration and Onboarding.
+5. Vendor Verification.
+6. Subscription and Billing.
+7. Property Management.
+8. Listing Promotions.
+9. Vendor Workspace.
+10. Account and Profile Management.
+11. Administrative Management.
+
+All relevant navigation, buttons, forms, routes and user actions must work.
+
+Do not create buttons that look functional but do nothing.
+
+## User account types
+
+Support these account types:
+
+- Property Seeker.
+- Owner.
+- Estate Agent.
+- Developer.
+
+Estate Agent and Developer accounts are eligible to apply for company verification and the Verified Agent badge.
+
+Owners should be able to browse their profile settings and change their account type if they wish to operate as an Estate Agent or Developer.
+
+Do not introduce complex agency staff permissions or multi-user management at this stage.
+
+---
+
+# PART 3 — STANDALONE AUTHENTICATION
+
+We need a working authentication system immediately.
+
+Do not implement Google Authentication, Google OAuth, social login or other external authentication providers at this stage.
+
+We want a standalone email-and-password authentication experience.
+
+## 1. Signup
+
+Create a dedicated signup page.
+
+Required fields:
+- Full name.
+- Email address.
+- Phone number.
+- Password.
+- Confirm password.
+- Account type.
+
+Account type options:
+- Property Seeker.
+- Owner.
+- Estate Agent.
+- Developer.
+
+Requirements:
+- Validate all required fields.
+- Validate email format.
+- Validate phone number format.
+- Enforce sensible password requirements.
+- Ensure password and confirmation match.
+- Prevent duplicate email registrations.
+- Display clear inline validation errors.
+- Show password visibility controls.
+- Display clear success and failure feedback.
+- Provide a link to the login page.
+- Include appropriate consent to the Terms and Privacy Policy.
+
+After successful registration, create the user's account and take them into the correct onboarding experience based on their account type.
+
+## 2. Login
+
+Create a standalone login page.
+
+Fields:
+- Email address.
+- Password.
+
+Features:
+- Show/hide password.
+- Remember me, if implemented securely.
+- Forgot password.
+- Login validation.
+- Clear error messages.
+- Loading state during authentication.
+- Redirect authenticated users to the appropriate section of the application.
+
+Users should not have to register every time they visit the website.
+
+## 3. Forgot password
+
+Implement a working password recovery flow.
+
+- User enters their registered email.
+- System initiates a password reset process.
+- User can securely establish a new password.
+- Expired or invalid reset tokens must be rejected.
+
+If outbound email is not configured, implement an appropriate development-mode recovery mechanism and clearly distinguish it from production email delivery.
+
+## 4. Authentication architecture and security
+
+Use the existing project architecture and backend if one is already configured.
+
+If no authentication backend exists, implement the smallest appropriate secure backend and persistent user database compatible with the current stack.
+
+Requirements:
+- Passwords must be securely hashed using an established password-hashing algorithm.
+- Never store plaintext passwords.
+- Never expose passwords, password hashes or private authentication data to the frontend.
+- Use secure server-managed sessions or an appropriate secure token strategy.
+- Use HTTP-only, secure cookies in production.
+- Protect authenticated routes.
+- Validate authorization on the server, not just in the interface.
+- Prevent users from accessing or modifying another user's records.
+- Include logout and session expiration.
+- Provide appropriate error handling.
+
+Do not use localStorage as a password database or as the sole security mechanism.
+
+Do not introduce Google authentication or require external social login configuration.
+
+The interim authentication system should be structured so a more advanced authentication provider can be introduced later without rebuilding the entire account system.
+
+---
+
+# PART 4 — PROPERTY SEEKER EXPERIENCE
+
+Property seekers should be able to browse the marketplace without registering.
+
+Their experience should include:
+
+- Browse available properties.
+- Search properties.
+- Filter by property type, location, price and other supported attributes.
+- View full property details.
+- View property images and galleries.
+- View vendor information.
+- Contact vendors or submit enquiries.
+- Save favourite properties when logged in.
+- Access saved properties from their account.
+- Manage personal information.
+- View their enquiry history where supported.
+
+If a visitor tries to use an account-dependent feature, direct them to login or signup and return them to their original intended action after authentication.
+
+---
+
+# PART 5 — VENDOR REGISTRATION AND ONBOARDING
+
+After registration, Estate Agents, Developers and Owners should enter an appropriate vendor onboarding experience.
+
+Build this as a clear multi-step process.
+
+### Step 1: Welcome
+
+Explain that TREMP helps property owners and professionals showcase their properties and connect with potential buyers.
+
+### Step 2: Account information
+
+Collect or confirm:
+- Full name.
+- Email.
+- Phone number.
+- Account type.
+
+### Step 3: Vendor profile
+
+Collect:
+- Business or professional name.
+- Business description.
+- Contact number.
+- Business email.
+- Business address.
+- Profile image or company logo.
+- Relevant professional details.
+
+Do not require agency staff information.
+
+### Step 4: Choose a vendor package
+
+Present the three vendor packages defined in Part 7.
+
+### Step 5: Payment or activation
+
+Connect the selected package to the appropriate checkout and activation process.
+
+### Step 6: Identity verification
+
+Introduce the identity verification process.
+
+Identity verification must be completed before company verification.
+
+### Step 7: Vendor workspace
+
+After onboarding, redirect the user into their vendor workspace.
+
+The user must be able to resume incomplete onboarding rather than starting over.
+
+Persist onboarding progress.
+
+---
+
+# PART 6 — VERIFIED AGENT PROGRAM
+
+This is an important trust and credibility feature. Implement it as a complete workflow, not just an informational page.
+
+Create a dedicated section:
+
+**How to Become a Verified Agent**
+
+Use the following requirements as the source of truth.
+
+## 1. Introduction
+
+The Verified Agent badge shows property seekers that TREMP has checked the company and confirmed that it trades from the address on its profile.
+
+The badge:
+- Builds trust.
+- Helps vendor listings stand out.
+- Provides a free business website.
+
+## 2. Who can apply?
+
+Company verification is available to:
+
+- Estate Agent accounts.
+- Developer accounts.
+
+If an account is currently set up as an Owner, the user must be able to change their account type in My Profile before applying.
+
+Do not allow Property Seeker accounts to apply directly.
+
+## 3. Before applying
+
+The following requirements must be completed first.
+
+**A. Identity verification**
+
+The vendor must verify their identity before applying for company verification.
+
+Display a clear status and a link to the identity verification process.
+
+**B. Complete profile**
+
+The vendor must ensure that their profile contains:
+
+- Correct company name.
+- Full business address.
+- House, suite or shop number.
+- Street name.
+
+The company name and address must match the submitted documents.
+
+## 4. Documents required
+
+The applicant must submit one document from each of the following two categories.
+
+All documents must be scanned in colour.
+
+### Document category 1: Company registration
+
+Accept:
+
+- Original Certificate of Incorporation.
+- Certified True Copy of Certificate of Incorporation.
+
+The company must appear on the CAC website with the same:
+
+- Company name.
+- RC number.
+- Registration date.
+
+Important restrictions:
+
+- Business Name registrations cannot be used for the Verified Agent badge.
+- The registered company must have a name relating to a real estate business or general enterprise.
+
+Provide a clear explanation of these requirements before document submission.
+
+### Document category 2: Proof of business address
+
+The submitted address document must match the address on the vendor's TREMP profile.
+
+Accept any ONE of the following:
+
+1. Utility bill from the last three months, such as PHCN, LAWMA or water board, showing the biller's name or logo.
+2. Company bank statement from the last three months.
+3. Tax document for the previous tax year.
+4. Land Use Charge document from the last 12 months.
+5. Tenancy agreement from the last two years.
+6. Bank reference letter confirming the company name and address.
+
+For a bank reference letter, instruct applicants to contact TREMP support first for the required details.
+
+Do not accept:
+- Photocopies.
+- Black-and-white copies.
+- Screenshots.
+
+Make these restrictions visible before upload.
+
+## 5. Verification application interface
+
+Create a multi-step verification experience.
+
+Suggested flow:
+
+1. Verification overview.
+2. Confirm account type.
+3. Confirm identity verification status.
+4. Confirm profile information.
+5. Upload company registration document.
+6. Select and upload one proof-of-address document.
+7. Review submitted information.
+8. Submit verification application.
+9. Display submission confirmation.
+
+Allow the user to:
+- View document requirements.
+- Upload documents.
+- Preview uploaded files.
+- Replace documents before submission.
+- See upload progress.
+- Receive validation feedback.
+- Track verification status.
+
+Only accept supported document types and enforce appropriate upload size limits.
+
+Securely store documents. They must not be publicly accessible.
+
+## 6. How to send documents
+
+The verification information must explain the current manual review process:
+
+- Go to Account → Verification.
+- Confirm identity verification is complete.
+- Email the required documents to support@nigeriapropertycentre.com.
+- The email must come from the email address registered to the account.
+- Subject: Agent Verification Request.
+
+The team checks the documents and emails the applicant by the end of the week.
+
+If something needs changing, the applicant will be told exactly what to submit.
+
+IMPORTANT IMPLEMENTATION DECISION:
+
+This is a reference workflow supplied for the product. Do not claim that TREMP has automated document-review or CAC verification integrations.
+
+For the initial implementation, create a functional document submission and status-tracking system. Where the email submission process is required, provide a clear mailto action with the correct recipient and subject.
+
+Do not falsely mark a vendor as verified merely because documents have been uploaded.
+
+## 7. Verification statuses
+
+Support the following states:
+
+- Not started.
+- Identity verification required.
+- Profile incomplete.
+- Awaiting documents.
+- Submitted.
+- Under review.
+- Additional information required.
+- Approved.
+- Rejected.
+
+Provide meaningful explanations and next actions for each status.
+
+An administrator should be able to review an application and update its status through an appropriately protected administrative interface.
+
+## 8. What verified vendors receive
+
+Upon approval:
+
+- Display the Verified Agent badge on the vendor's property listings.
+- Display the badge on the vendor's company profile.
+- Make the vendor eligible for a free business website.
+- Record the business website provisioning status.
+- Provide a link to the business website when it has been created.
+
+Do not generate a fake website URL or falsely claim that the free website has been provisioned.
+
+## 9. Important post-verification restriction
+
+Once the company is verified:
+
+- Company name becomes locked.
+- Company address becomes locked.
+
+This protects the credibility of the Verified Agent badge.
+
+If either detail needs to change, instruct the vendor to contact support.
+
+An administrator must be able to handle approved changes.
+
+## 10. Verification disclaimer
+
+Display this disclaimer:
+
+"Verification confirms your company's details. Property seekers should always carry out their own checks before paying for any property."
+
+Provide a support contact action for applicants who need assistance.
+
+---
+
+# PART 7 — VENDOR SUBSCRIPTION PROGRAMS
+
+We are introducing three vendor packages.
+
+Build the subscription system around these exact packages and benefits.
+
+Do not invent additional packages or change the supplied prices.
+
+## PACKAGE 1: FOUNDING VENDOR PROGRAM (BASIC)
+
+Price: FREE
+
+Benefits:
+
+1. Three free property listings.
+2. Vendor verification.
+3. Direct buyer enquiries.
+4. Maximum listing boost: two listings at ₦2,000.
+
+This is the entry-level Founding Vendor Program.
+
+Clearly communicate that the package includes three free property listings.
+
+The listing boost is a separately priced service, not an additional free benefit.
+
+Do not invent a recurring monthly subscription price for this package.
+
+## PACKAGE 2: STANDARD
+
+<badge color="info">₦5,000 / month</badge>
+
+Benefits:
+
+1. Twelve property listings.
+2. Maximum listing boost: ten listings.
+3. Direct buyer enquiries.
+4. Access to the following listing boost packages:
+
+| Boost package | Price |
+|---|---:|
+| Three listings | ₦2,000 |
+| Five listings | ₦4,000 |
+| Ten listings | ₦8,000 |
+
+The subscription price is ₦5,000 monthly.
+
+## PACKAGE 3: PREMIUM
+
+<badge color="success">₦10,000 / month</badge>
+
+Benefits:
+
+1. Unlimited property listings.
+2. Maximum listing boost: twenty listings.
+3. Direct buyer enquiries.
+4. Access to the following listing boost packages:
+
+| Boost package | Price |
+|---|---:|
+| Three listings | ₦2,000 |
+| Five listings | ₦4,000 |
+| Ten listings | ₦7,000 |
+| Twenty listings | ₦15,000 |
+
+5. Priority homepage placements.
+
+The subscription price is ₦10,000 monthly.
+
+## 4. Subscription comparison interface
+
+Create a professional pricing page with three clearly differentiated packages.
+
+Each package should display:
+- Package name.
+- Price.
+- Billing frequency where applicable.
+- Number of property listings.
+- Listing boost eligibility and maximum.
+- Direct buyer enquiry benefit.
+- Verification benefit where applicable.
+- Homepage placement benefit where applicable.
+- CTA to select the package.
+
+Do not use misleading pricing or hide important restrictions.
+
+Clearly distinguish:
+- Vendor subscription.
+- Individual listing promotion.
+- Verification.
+
+These are separate features and transactions.
+
+## 5. Subscription management
+
+Inside the vendor workspace, create a Subscription section showing:
+
+- Current package.
+- Subscription status.
+- Monthly price.
+- Start date.
+- Expiry date.
+- Number of available property listings.
+- Number of active listings.
+- Number of boosted listings.
+- Available boost capacity.
+- Upgrade or renewal actions.
+- Payment history.
+
+For the Founding Vendor Program, display its free status and listing allowance without inventing a paid expiry date.
+
+## 6. Plan restrictions
+
+Enforce the following limits at both frontend and backend levels:
+
+| Package | Property listings | Maximum boosted listings |
+|---|---:|---:|
+| Founding Vendor Basic | 3 | 2 |
+| Standard | 12 | 10 |
+| Premium | Unlimited | 20 |
+
+Prevent vendors from exceeding their listing allowance.
+
+Prevent vendors from boosting more listings than their package allows.
+
+Show a clear explanation when a user reaches a plan limit.
+
+Do not silently delete listings or automatically remove existing property data when a subscription changes.
+
+Provide a clear upgrade path.
+
+---
+
+# PART 8 — LISTING BOOST SYSTEM
+
+Listing boosts must operate independently from the vendor subscription.
+
+Create a dedicated promotion flow.
+
+## 1. Boost selection
+
+The vendor should be able to:
+
+- Open My Properties.
+- Select one or more eligible listings.
+- Choose an available boost package.
+- View the total price.
+- Review the selected listings.
+- Proceed to payment.
+- See confirmation after successful activation.
+
+## 2. Boost package restrictions
+
+Founding Vendor Basic:
+- Maximum two boosted listings.
+- Two-listing boost package: ₦2,000.
+
+Standard:
+- Maximum ten boosted listings.
+- Three listings: ₦2,000.
+- Five listings: ₦4,000.
+- Ten listings: ₦8,000.
+
+Premium:
+- Maximum twenty boosted listings.
+- Three listings: ₦2,000.
+- Five listings: ₦4,000.
+- Ten listings: ₦7,000.
+- Twenty listings: ₦15,000.
+
+Do not allow users to select packages that exceed their subscription's boost allowance.
+
+## 3. Promotion status
+
+Support:
+- Not boosted.
+- Awaiting payment.
+- Active.
+- Expired.
+- Payment failed.
+
+Do not invent boost durations. Keep duration configurable until officially defined.
+
+---
+
+# PART 9 — PAYMENT AND ACTIVATION
+
+Implement a clean payment architecture that can accommodate a real payment provider later.
+
+Do not pretend that payments are live if no payment gateway has been integrated.
+
+For the interim implementation:
+
+1. Create a checkout interface.
+2. Generate an order/payment record.
+3. Display the selected subscription or boost package.
+4. Show the total amount.
+5. Record the payment status.
+6. Provide a development/test payment mechanism or protected manual activation workflow.
+7. Clearly label test transactions.
+8. Activate paid subscriptions and boosts only after a trusted server-side confirmation or authorised administrator action.
+
+Payment statuses:
+- Pending.
+- Successful.
+- Failed.
+- Cancelled.
+- Refunded.
+
+Never activate a paid package just because the frontend displays a success message.
+
+Keep the payment integration modular so a provider such as Paystack can be connected later.
+
+The free Founding Vendor Basic package should be activated without requiring a payment.
+
+---
+
+# PART 10 — VENDOR WORKSPACE
+
+Create a functional vendor workspace.
+
+The dashboard should be simple, practical and easy to understand.
+
+## Main navigation
+
+- Overview.
+- My Properties.
+- Add Property.
+- Listing Promotions.
+- Subscription.
+- Verification.
+- Enquiries.
+- My Profile.
+- Help and Support.
+- Logout.
+
+## Overview
+
+Display:
+- Current subscription.
+- Listing allowance.
+- Active listings.
+- Pending listings.
+- Boosted listings.
+- New enquiries.
+- Verification status.
+- Subscription status.
+
+## My Properties
+
+Vendors should be able to:
+- View their listings.
+- Add a new property.
+- Edit existing properties.
+- View property status.
+- Delete or archive listings where appropriate.
+- See promotion status.
+- Promote eligible listings.
+- View relevant enquiry information.
+
+Only the property owner/vendor should be able to modify their own listings.
+
+## Add Property
+
+Preserve the existing TREMP property enlistment logic.
+
+Create a clear multi-step property submission form that includes:
+
+- Property classification.
+- Property category.
+- Listing purpose.
+- Location.
+- Price.
+- Property specifications.
+- Description.
+- Amenities and infrastructure.
+- Image uploads.
+- Video upload where supported.
+- Contact information.
+- Preview.
+- Submission.
+
+The form should adapt to the property category where appropriate.
+
+Include validation and submission feedback.
+
+Do not remove existing property fields simply to simplify the form.
+
+---
+
+# PART 11 — ADMINISTRATIVE MANAGEMENT
+
+Create a protected, minimal administrative area.
+
+This is not intended to become a complex enterprise management system.
+
+Administrators should be able to:
+
+- View registered users.
+- View vendors.
+- View property listings.
+- Review verification applications.
+- View submitted verification documents securely.
+- Approve or reject verification applications.
+- Request additional information.
+- Manage vendor subscriptions.
+- Review payment records.
+- Activate or deactivate boosts where authorised.
+- View support enquiries.
+
+Use role-based access control.
+
+Do not expose administrative routes or actions to ordinary users.
+
+Do not create an undocumented universal admin password or frontend-only admin access.
+
+If no admin account exists, provide a secure setup process through server-side configuration or an authorised account-seeding mechanism.
+
+---
+
+# PART 12 — ACCOUNT AND PROFILE MANAGEMENT
+
+Create a My Profile section for every authenticated user.
+
+Users should be able to:
+- View personal information.
+- Update permitted profile details.
+- Update contact information.
+- Change account type where allowed.
+- View verification status.
+- View subscription information if they are vendors.
+- Change password.
+- Log out.
+
+For approved Verified Agent accounts, company name and company address must remain locked unless an authorised administrative update is processed.
+
+---
+
+# PART 13 — NOTIFICATIONS AND USER FEEDBACK
+
+Implement an appropriate notification system.
+
+Users should receive feedback for:
+- Successful registration.
+- Successful login.
+- Failed login.
+- Profile updates.
+- Property submission.
+- Property approval or rejection.
+- New enquiries.
+- Verification submission.
+- Verification status changes.
+- Subscription activation.
+- Subscription expiry.
+- Boost activation.
+- Payment failure.
+
+For the interim version, in-app notifications are acceptable.
+
+Do not claim email notifications are operational unless email delivery has been configured and tested.
+
+---
+
+# PART 14 — DATABASE AND DATA RELATIONSHIPS
+
+Inspect the existing database and backend before introducing new tables or collections.
+
+Preserve existing property data and existing working functionality.
+
+Establish appropriate relationships between:
+
+- Users.
+- User roles.
+- Vendor profiles.
+- Property listings.
+- Subscriptions.
+- Subscription plans.
+- Payments.
+- Listing boosts.
+- Verification applications.
+- Verification documents.
+- Enquiries.
+- Notifications.
+
+Requirements:
+- Persistent data storage.
+- Appropriate database constraints.
+- Server-side validation.
+- Ownership checks.
+- Role-based permissions.
+- Secure file storage.
+- Consistent record relationships.
+- No reliance on hardcoded frontend sample data for real user accounts or transactions.
+
+Use seed/demo data only where necessary for development and clearly distinguish it from real records.
+
+---
+
+# PART 15 — RESPONSIVE EXPERIENCE
+
+Every feature must work across desktop, tablet and mobile.
+
+Do not generate a desktop-only application.
+
+Ensure:
+- Responsive navigation.
+- Mobile-friendly dashboards.
+- Accessible forms.
+- Responsive property cards.
+- Mobile-friendly document uploads.
+- Responsive subscription cards.
+- Readable verification requirements.
+- Usable tables and transaction history.
+- Properly stacked payment layouts.
+- Touch-friendly buttons.
+- No horizontal overflow.
+
+Mobile layouts must be intentionally designed, not merely compressed desktop screens.
+
+---
+
+# PART 16 — ROUTING AND END-TO-END USER JOURNEYS
+
+Connect all major routes.
+
+Suggested route structure, adapted to the existing routing architecture:
+
+PUBLIC:
+- `/`
+- `/properties`
+- `/properties/:slug`
+- `/vendors/:slug`
+- `/pricing`
+- `/how-to-become-verified`
+- `/login`
+- `/signup`
+- `/forgot-password`
+
+ACCOUNT:
+- `/account`
+- `/account/profile`
+- `/account/saved-properties`
+- `/account/enquiries`
+
+VENDOR:
+- `/vendor/onboarding`
+- `/vendor/dashboard`
+- `/vendor/properties`
+- `/vendor/properties/new`
+- `/vendor/properties/:id/edit`
+- `/vendor/promotions`
+- `/vendor/subscription`
+- `/vendor/verification`
+- `/vendor/enquiries`
+
+ADMIN:
+- `/admin`
+- `/admin/users`
+- `/admin/properties`
+- `/admin/verifications`
+- `/admin/subscriptions`
+- `/admin/payments`
+
+These are proposed route names. Preserve existing URLs where changing them would break existing functionality.
+
+## Test these complete journeys
+
+### Journey A: Property Seeker
+1. Visits the homepage.
+2. Browses properties.
+3. Opens a property.
+4. Registers or logs in.
+5. Saves a property.
+6. Returns to saved properties.
+7. Submits an enquiry.
+
+### Journey B: New Estate Agent
+1. Visits the website.
+2. Opens signup.
+3. Creates an Estate Agent account.
+4. Completes onboarding.
+5. Creates a vendor profile.
+6. Selects a subscription.
+7. Completes the applicable activation process.
+8. Enters the vendor workspace.
+9. Adds a property.
+10. Manages the property listing.
+
+### Journey C: Developer
+1. Creates a Developer account.
+2. Completes vendor onboarding.
+3. Selects a subscription.
+4. Adds properties.
+5. Completes identity verification.
+6. Starts company verification.
+7. Submits the required documents.
+8. Tracks verification status.
+9. Receives approval.
+10. Sees the Verified Agent badge on eligible listings and their company profile.
+
+### Journey D: Founding Vendor
+1. Registers.
+2. Selects Founding Vendor Basic.
+3. Receives three free property listings.
+4. Creates listings.
+5. Selects the two-listing boost option.
+6. Completes the applicable payment workflow.
+7. Sees the boost status in the workspace.
+
+### Journey E: Standard Vendor
+1. Registers.
+2. Selects Standard.
+3. Completes payment or authorised test activation.
+4. Receives twelve property listing slots.
+5. Adds properties.
+6. Purchases listing boosts within the ten-listing limit.
+7. Manages subscription and promotions.
+
+### Journey F: Premium Vendor
+1. Registers.
+2. Selects Premium.
+3. Completes payment or authorised test activation.
+4. Receives unlimited property listing capacity.
+5. Purchases listing boosts within the twenty-listing limit.
+6. Accesses priority homepage placement eligibility.
+7. Manages properties and subscription.
+
+### Journey G: Verification Administration
+1. Vendor submits an application.
+2. Application appears in the administrative verification queue.
+3. Administrator reviews documents.
+4. Administrator approves, rejects or requests additional information.
+5. Vendor receives the appropriate status update.
+6. On approval, the Verified Agent badge is displayed.
+7. Free business website provisioning is recorded and tracked.
+
+---
+
+# PART 17 — IMPLEMENTATION RULES AND QUALITY CONTROL
+
+This is a restructuring of an existing application.
+
+Before making changes:
+
+1. Audit the existing repository.
+2. Identify the frontend framework and backend.
+3. Identify the existing database and authentication setup.
+4. Identify existing property models and listing workflows.
+5. Identify existing payment integrations, if any.
+6. Identify existing routing and reusable components.
+7. Identify the current state of the application.
+
+Then prepare an implementation plan.
+
+Implement in logical phases, but do not stop at a set of attractive static screens.
+
+Prioritise:
+1. Authentication and account persistence.
+2. Account roles and permissions.
+3. Vendor onboarding.
+4. Subscription and plan enforcement.
+5. Property management.
+6. Identity and company verification.
+7. Listing promotions.
+8. Payment architecture.
+9. Administrative review.
+10. Final responsive and end-to-end testing.
+
+## Strict restrictions
+
+- Do not delete existing working features.
+- Do not replace existing property data with mock data.
+- Do not introduce a second unrelated database.
+- Do not change the official product name back to TREM.
+- Do not invent subscription prices or benefits.
+- Do not invent verification requirements.
+- Do not claim payment integration is live when it is not.
+- Do not claim documents have been verified automatically.
+- Do not expose sensitive documents publicly.
+- Do not implement insecure temporary authentication.
+- Do not create fake success states.
+- Do not leave navigation and CTAs disconnected.
+- Do not build a separate agency staff-management system.
+- Do not introduce unnecessary complexity.
+
+## Final acceptance criteria
+
+The restructuring is complete only when:
+
+1. A new user can register successfully.
+2. An existing user can log in successfully.
+3. Authentication persists across page refreshes.
+4. Users can log out.
+5. Protected routes reject unauthenticated users.
+6. Account roles and permissions work.
+7. Vendors can complete onboarding.
+8. Vendors can select and activate the appropriate package.
+9. Listing limits are enforced.
+10. Vendors can create and manage their properties.
+11. Listing boost packages are available according to plan.
+12. Verification applications can be submitted and reviewed.
+13. Verified Agent status is reflected correctly.
+14. Administrators can perform authorised actions.
+15. All major journeys work on desktop and mobile.
+16. Existing website functionality remains intact.
+
+**The goal is a coherent, functional TREMP marketplace with a real account system and connected vendor business workflows—not just a visual redesign.**
+
+Start by auditing the current application, then implement the necessary changes in controlled stages. Report the existing architecture, any missing infrastructure and the implementation plan before making destructive changes.

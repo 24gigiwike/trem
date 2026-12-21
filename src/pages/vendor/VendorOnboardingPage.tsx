@@ -3,11 +3,6 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Building2, CheckCircle2, CreditCard, Lock, ShieldCheck, UploadCloud, UserCheck } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import {
-  activateSubscriptionLocal,
-  submitVendorKycLocal,
-  updateVendorProfileLocal,
-} from '../../lib/localStore';
-import {
   BILLING_DURATIONS,
   calculateSubscriptionQuote,
   formatFixedUsd,
@@ -18,11 +13,11 @@ import {
 import { PortalShell } from '../../components/PortalShell';
 
 export function VendorOnboardingPage() {
-  const { user, vendorProfile, signInOpen, ensureOpenRole, refreshSession } = useApp();
+  const { vendorProfile, refreshSession, apiFetch } = useApp();
   const navigate = useNavigate();
 
+  const entityType: 'agency' | 'vendor' = vendorProfile?.entityType === 'vendor' ? 'vendor' : 'agency';
   const [stage, setStage] = useState<1 | 2 | 3>(1);
-  const [entityType, setEntityType] = useState<'agency' | 'vendor'>(vendorProfile?.entityType === 'vendor' ? 'vendor' : 'agency');
   const [businessName, setBusinessName] = useState(vendorProfile?.businessName || '');
   const [representativeName, setRepresentativeName] = useState(vendorProfile?.representativeName || '');
   const [address, setAddress] = useState(vendorProfile?.address || '');
@@ -43,7 +38,7 @@ export function VendorOnboardingPage() {
   const [tinNumber, setTinNumber] = useState(vendorProfile?.tinNumber || '');
   const [scumlNumber, setScumlNumber] = useState(vendorProfile?.scumlNumber || '');
   const [idType, setIdType] = useState('National ID (NIN Slip)');
-  const [uploadedDocs, setUploadedDocs] = useState<Array<{ docType: 'representative_id' | 'cac_cert' | 'scuml_cert'; docLabel: string; fileName: string; fileUrl: string }>>([]);
+  const [uploadedDocs, setUploadedDocs] = useState<Array<{ id: string; docType: 'representative_id' | 'cac_cert' | 'scuml_cert'; docLabel: string; fileName: string; fileUrl: string }>>([]);
   const [kycSubmitted, setKycSubmitted] = useState(false);
 
   const quote = calculateSubscriptionQuote(planCode, billingMonths);
@@ -53,28 +48,17 @@ export function VendorOnboardingPage() {
     setProcessing(true);
     setError('');
     try {
-      let targetVendorId = vendorProfile?.id;
-      if (!targetVendorId || user?.role !== entityType) {
-        signInOpen({
-          email: user?.email || (entityType === 'agency' ? 'apex@trem.ng' : 'vendor@trem.ng'),
-          role: entityType,
-          firstName: user?.firstName,
-          lastName: user?.lastName,
-          phone: user?.phone,
-          businessName,
-        });
-      }
-      if (targetVendorId) {
-        updateVendorProfileLocal(targetVendorId, {
-          entityType,
-          businessName,
-          representativeName,
-          address,
-          city,
-          state,
+      await apiFetch('/api/vendor/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          businessName: businessName.trim(),
+          representativeName: representativeName.trim(),
+          address: address.trim(),
+          city: city.trim(),
+          state: state.trim(),
           country: country.trim() || 'Nigeria',
-        });
-      }
+        }),
+      });
       await refreshSession();
       setStage(2);
     } catch (err) {
@@ -89,11 +73,20 @@ export function VendorOnboardingPage() {
     setProcessing(true);
     setError('');
     try {
-      const activeUser = user || ensureOpenRole(entityType);
-      const vendorId = vendorProfile?.id || (entityType === 'agency' ? 'vnd_apex' : 'vnd_solovendor');
-      const result = activateSubscriptionLocal(activeUser.id, vendorId, planCode, billingMonths, paymentMethod);
+      const idempotencyKey = `sub_${crypto.randomUUID()}`;
+      const { order } = await apiFetch<{ order: { reference: string } }>('/api/billing/orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          orderType: 'subscription',
+          planCode,
+          billingMonths,
+          paymentMethod,
+          idempotencyKey,
+        }),
+      });
+      await apiFetch(`/api/billing/sandbox-confirm/${order.reference}`, { method: 'POST' });
       await refreshSession();
-      setOrderRef(result.reference);
+      setOrderRef(order.reference);
       setStage(3);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Checkout verification failed.');
@@ -118,7 +111,19 @@ export function VendorOnboardingPage() {
         reader.onerror = () => reject(new Error('Failed to read file'));
         reader.readAsDataURL(file);
       });
-      setUploadedDocs((prev) => [...prev, { docType, docLabel, fileName: file.name, fileUrl: base64 }]);
+      const res = await apiFetch<{
+        document: { id: string; docType: 'representative_id' | 'cac_cert' | 'scuml_cert'; docLabel: string; fileName: string; fileUrl: string };
+      }>('/api/vendor/kyc/upload', {
+        method: 'POST',
+        body: JSON.stringify({
+          docType,
+          docLabel,
+          fileName: file.name,
+          mimeType: file.type,
+          dataBase64: base64,
+        }),
+      });
+      setUploadedDocs((prev) => [...prev, res.document]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'File upload failed.');
     } finally {
@@ -131,15 +136,14 @@ export function VendorOnboardingPage() {
     setProcessing(true);
     setError('');
     try {
-      const vendorId = vendorProfile?.id || (entityType === 'agency' ? 'vnd_apex' : 'vnd_solovendor');
-      submitVendorKycLocal(vendorId, {
-        rcNumber,
-        tinNumber,
-        scumlNumber,
-        documents:
-          uploadedDocs.length > 0
-            ? uploadedDocs
-            : [{ docType: 'representative_id', docLabel: idType, fileName: `${idType.replace(/\s+/g, '_')}.pdf`, fileUrl: '/uploads/id_pending.pdf' }],
+      await apiFetch('/api/vendor/kyc', {
+        method: 'POST',
+        body: JSON.stringify({
+          rcNumber: rcNumber.trim(),
+          tinNumber: tinNumber.trim(),
+          scumlNumber: scumlNumber.trim(),
+          documents: [],
+        }),
       });
       await refreshSession();
       setKycSubmitted(true);
@@ -194,40 +198,23 @@ export function VendorOnboardingPage() {
         {stage === 1 && (
           <form onSubmit={handleStage1Continue} className="space-y-6">
             <div className="bg-white rounded-lg border border-[#DCE3F0] p-6 space-y-5">
-              <h2 className="font-display font-bold text-lg text-[#0B1B48]">Select Vendor Classification</h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEntityType('agency');
-                    setPlanCode('premium');
-                  }}
-                  className={`text-left p-4 rounded-md border-2 transition-all ${
-                    entityType === 'agency' ? 'border-[#0B1B48] bg-[#EEF2FA]' : 'border-[#DCE3F0] bg-white'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 font-display font-bold text-sm text-[#0B1B48]">
-                    <Building2 className="w-4 h-4 text-[#1B3688]" />
-                    <span>Real Estate Agency</span>
+              <h2 className="font-display font-bold text-lg text-[#0B1B48]">Business Account Details</h2>
+              <div className="p-4 rounded-md border border-[#DCE3F0] bg-[#EEF2FA] flex items-center gap-3">
+                {entityType === 'agency' ? (
+                  <Building2 className="w-5 h-5 text-[#1B3688] shrink-0" />
+                ) : (
+                  <UserCheck className="w-5 h-5 text-[#1B3688] shrink-0" />
+                )}
+                <div>
+                  <div className="font-display font-bold text-sm text-[#0B1B48]">
+                    {entityType === 'agency' ? 'Real Estate Agency Account' : 'Individual Vendor Account'}
                   </div>
-                  <p className="text-xs text-[#5A6782] mt-1">For registered corporate brokerages and development groups.</p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEntityType('vendor');
-                    setPlanCode('standard');
-                  }}
-                  className={`text-left p-4 rounded-md border-2 transition-all ${
-                    entityType === 'vendor' ? 'border-[#0B1B48] bg-[#EEF2FA]' : 'border-[#DCE3F0] bg-white'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 font-display font-bold text-sm text-[#0B1B48]">
-                    <UserCheck className="w-4 h-4 text-[#1B3688]" />
-                    <span>Individual Vendor</span>
-                  </div>
-                  <p className="text-xs text-[#5A6782] mt-1">For independent property owners, solo realtors, and private landlords.</p>
-                </button>
+                  <p className="text-xs text-[#5A6782]">
+                    {entityType === 'agency'
+                      ? 'For registered corporate brokerages and development groups.'
+                      : 'For independent property owners, solo realtors, and private landlords.'}
+                  </p>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
@@ -380,10 +367,10 @@ export function VendorOnboardingPage() {
 
               <div className="bg-white rounded-lg border border-[#DCE3F0] p-6 space-y-4">
                 <div className="flex items-center justify-between">
-                  <h2 className="font-display font-bold text-lg text-[#0B1B48]">Payment Method (Local Workspace)</h2>
+                  <h2 className="font-display font-bold text-lg text-[#0B1B48]">Payment Method (Test Checkout)</h2>
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#16A34A]">
                     <Lock className="w-3.5 h-3.5" />
-                    <span>Instant Local Activation</span>
+                    <span>Server-Verified Order</span>
                   </span>
                 </div>
 
@@ -406,7 +393,7 @@ export function VendorOnboardingPage() {
                 </div>
 
                 <div className="p-4 rounded-md bg-[#EEF2FA] text-xs text-[#334155]">
-                  Open Workspace Mode: Submitting records the order in Nigerian Naira (₦) and activates your subscription entitlement immediately in your browser workspace. No live card charge occurs.
+                  Sandbox Billing: Submitting records and verifies this order in Nigerian Naira (₦) on your account. No live card charge occurs.
                 </div>
               </div>
             </div>

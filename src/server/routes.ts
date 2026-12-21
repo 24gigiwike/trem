@@ -6,12 +6,17 @@ import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { db } from './db.ts';
 import {
+  clearSessionCookie,
   generateToken,
   getAdminPasscodeFromEnv,
   hashPassword,
   hashToken,
+  hasValidCsrfOrigin,
+  parseCookies,
   safeUploadPath,
   sanitizeSlug,
+  SESSION_COOKIE_NAME,
+  setSessionCookie,
   signWebhookPayload,
   verifyPassword,
   verifyWebhookSignature,
@@ -30,6 +35,11 @@ if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
+const PRIVATE_KYC_DIR = path.resolve(process.cwd(), 'private_uploads', 'kyc');
+if (!fs.existsSync(PRIVATE_KYC_DIR)) {
+  fs.mkdirSync(PRIVATE_KYC_DIR, { recursive: true });
+}
+
 interface AuthedUser {
   id: string;
   email: string;
@@ -43,6 +53,8 @@ interface AuthedUser {
 
 interface AuthedRequest extends Request {
   user?: AuthedUser;
+  authSource?: 'bearer' | 'cookie';
+  sessionToken?: string;
   rawBody?: string;
 }
 
@@ -52,10 +64,19 @@ function getBearerToken(req: Request): string | null {
   return auth.slice(7).trim() || null;
 }
 
+function getSessionToken(req: Request): { token: string; source: 'bearer' | 'cookie' } | null {
+  const bearer = getBearerToken(req);
+  if (bearer) return { token: bearer, source: 'bearer' };
+  const cookies = parseCookies(req);
+  const cookieToken = cookies[SESSION_COOKIE_NAME];
+  if (cookieToken) return { token: cookieToken, source: 'cookie' };
+  return null;
+}
+
 function resolveUser(req: AuthedRequest): AuthedUser | null {
-  const token = getBearerToken(req);
-  if (!token) return null;
-  const tokenHash = hashToken(token);
+  const extracted = getSessionToken(req);
+  if (!extracted) return null;
+  const tokenHash = hashToken(extracted.token);
   const row = db
     .prepare(
       `SELECT u.id, u.email, u.first_name, u.last_name, u.phone, u.role, u.status, u.email_verified, s.expires_at
@@ -71,6 +92,11 @@ function resolveUser(req: AuthedRequest): AuthedUser | null {
     return null;
   }
   if (row.status === 'suspended') return null;
+
+  if (extracted) {
+    req.authSource = extracted.source;
+    req.sessionToken = extracted.token;
+  }
 
   return {
     id: String(row.id),
@@ -88,6 +114,10 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
   const user = resolveUser(req);
   if (!user) {
     res.status(401).json({ error: 'Authentication required. Please sign in.' });
+    return;
+  }
+  if (req.authSource === 'cookie' && !hasValidCsrfOrigin(req)) {
+    res.status(403).json({ error: 'Cross-site request rejected.' });
     return;
   }
   req.user = user;
@@ -231,7 +261,7 @@ export function createApiRouter() {
   const router = express.Router();
 
   router.get('/health', (_req, res) => {
-    res.json({ ok: true, service: 'trem-marketplace-api', timestamp: new Date().toISOString() });
+    res.json({ ok: true, service: 'tremp-marketplace-api', timestamp: new Date().toISOString() });
   });
 
   router.get('/public/exchange-rate', (_req, res) => {
@@ -331,6 +361,9 @@ export function createApiRouter() {
       data.role === 'seeker' ? '/seeker' : '/vendor/onboarding'
     );
 
+    setSessionCookie(req, res, rawToken);
+    const createdVendor = data.role === 'vendor' || data.role === 'agency' ? getVendorByUserId(userId) : undefined;
+
     res.status(201).json({
       token: rawToken,
       sandboxOtpPreview: otp,
@@ -345,6 +378,40 @@ export function createApiRouter() {
         emailVerified: false,
         createdAt: now,
       },
+      vendorProfile: createdVendor
+        ? {
+            id: String(createdVendor.id),
+            userId: String(createdVendor.user_id),
+            entityType: String(createdVendor.entity_type),
+            businessName: String(createdVendor.business_name),
+            slug: String(createdVendor.slug),
+            representativeName: String(createdVendor.representative_name),
+            representativeRole: String(createdVendor.representative_role),
+            rcNumber: String(createdVendor.rc_number || ''),
+            tinNumber: String(createdVendor.tin_number || ''),
+            scumlNumber: String(createdVendor.scuml_number || ''),
+            redanNumber: String(createdVendor.redan_number || ''),
+            lasreraLicense: String(createdVendor.lasrera_license || ''),
+            address: String(createdVendor.address || ''),
+            abujaAddress: String(createdVendor.abuja_address || ''),
+            city: String(createdVendor.city || ''),
+            state: String(createdVendor.state || ''),
+            country: String(createdVendor.country || 'Nigeria'),
+            bio: String(createdVendor.bio || ''),
+            logoUrl: String(createdVendor.logo_url || ''),
+            verificationStatus: String(createdVendor.verification_status),
+            verificationNotes: String(createdVendor.verification_notes || ''),
+            verificationProvider: String(createdVendor.verification_provider || 'manual_review'),
+            verificationReference: String(createdVendor.verification_reference || ''),
+            verificationUpdatedAt: String(createdVendor.verification_updated_at || ''),
+            avgResponseTime: String(createdVendor.avg_response_time || '< 1 hr'),
+            memberSince: String(createdVendor.member_since || String(new Date().getFullYear())),
+            rating: Number(createdVendor.rating || 4.8),
+            reviewCount: Number(createdVendor.review_count || 0),
+            createdAt: String(createdVendor.created_at),
+          }
+        : null,
+      savedIds: [],
     });
   });
 
@@ -416,6 +483,8 @@ export function createApiRouter() {
       now
     );
 
+    setSessionCookie(req, res, rawToken);
+
     res.json({
       token: rawToken,
       user: {
@@ -432,11 +501,12 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/auth/logout', requireAuth, (req: AuthedRequest, res) => {
-    const token = getBearerToken(req);
-    if (token) {
-      db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
+  router.post('/auth/logout', (req: AuthedRequest, res) => {
+    const extracted = getSessionToken(req);
+    if (extracted) {
+      db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(extracted.token));
     }
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 
@@ -584,6 +654,8 @@ export function createApiRouter() {
       now
     );
 
+    setSessionCookie(req, res, rawToken);
+
     res.json({
       token: rawToken,
       user: {
@@ -607,6 +679,10 @@ export function createApiRouter() {
     const unreadRow = db
       .prepare('SELECT COUNT(*) as count FROM notifications WHERE user_id = ? AND is_read = 0')
       .get(user.id) as { count: number };
+
+    const savedRows = db
+      .prepare('SELECT property_id FROM saved_properties WHERE user_id = ?')
+      .all(user.id) as Array<{ property_id: string }>;
 
     res.json({
       user,
@@ -640,10 +716,12 @@ export function createApiRouter() {
             memberSince: String(vendorRow.member_since || '2025'),
             rating: Number(vendorRow.rating || 4.8),
             reviewCount: Number(vendorRow.review_count || 0),
+            createdAt: String(vendorRow.created_at),
           }
         : null,
       subscription,
       unreadNotifications: unreadRow.count,
+      savedIds: savedRows.map((s) => String(s.property_id)),
     });
   });
 
@@ -664,7 +742,21 @@ export function createApiRouter() {
       parsed.data.phone,
       req.user!.id
     );
-    res.json({ updated: true });
+    const updatedRow = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user!.id) as Record<string, unknown>;
+    res.json({
+      updated: true,
+      user: {
+        id: String(updatedRow.id),
+        email: String(updatedRow.email),
+        firstName: String(updatedRow.first_name),
+        lastName: String(updatedRow.last_name),
+        phone: String(updatedRow.phone),
+        role: String(updatedRow.role),
+        status: String(updatedRow.status),
+        emailVerified: Boolean(updatedRow.email_verified),
+        createdAt: String(updatedRow.created_at),
+      },
+    });
   });
 
   // ==========================================
@@ -811,11 +903,11 @@ export function createApiRouter() {
     });
   });
 
-  router.get('/public/properties/:idOrRef', (req, res) => {
+  router.get('/public/properties/:idOrRef', (req: AuthedRequest, res) => {
     const key = req.params.idOrRef;
     const row = db
       .prepare(
-        `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug,
+        `SELECT p.*, v.user_id as vendor_user_id, v.business_name as vendor_name, v.slug as vendor_slug,
                 v.verification_status as vendor_verification_status, v.rating as vendor_rating,
                 v.rc_number as vendor_rc, v.member_since as vendor_member_since,
                 v.avg_response_time as vendor_response_time, v.logo_url as vendor_logo,
@@ -830,6 +922,16 @@ export function createApiRouter() {
     if (!row) {
       res.status(404).json({ error: 'Property listing not found.' });
       return;
+    }
+
+    if (row.status !== 'published') {
+      const authed = resolveUser(req);
+      const isOwner = authed && String(row.vendor_user_id) === authed.id;
+      const isAdmin = authed && authed.role === 'admin';
+      if (!isOwner && !isAdmin) {
+        res.status(404).json({ error: 'Property listing not found.' });
+        return;
+      }
     }
 
     if (row.status === 'published') {
@@ -1176,7 +1278,37 @@ export function createApiRouter() {
     const totalLeads = db.prepare('SELECT COUNT(*) as count FROM enquiries WHERE vendor_id = ?').get(vendorId) as { count: number };
 
     res.json({
-      vendor,
+      vendor: {
+        id: String(vendor.id),
+        userId: String(vendor.user_id),
+        entityType: String(vendor.entity_type),
+        businessName: String(vendor.business_name),
+        slug: String(vendor.slug),
+        representativeName: String(vendor.representative_name),
+        representativeRole: String(vendor.representative_role),
+        rcNumber: String(vendor.rc_number || ''),
+        tinNumber: String(vendor.tin_number || ''),
+        scumlNumber: String(vendor.scuml_number || ''),
+        redanNumber: String(vendor.redan_number || ''),
+        lasreraLicense: String(vendor.lasrera_license || ''),
+        address: String(vendor.address || ''),
+        abujaAddress: String(vendor.abuja_address || ''),
+        city: String(vendor.city || ''),
+        state: String(vendor.state || ''),
+        country: String(vendor.country || 'Nigeria'),
+        bio: String(vendor.bio || ''),
+        logoUrl: String(vendor.logo_url || ''),
+        verificationStatus: String(vendor.verification_status),
+        verificationNotes: String(vendor.verification_notes || ''),
+        verificationProvider: String(vendor.verification_provider || 'manual_review'),
+        verificationReference: String(vendor.verification_reference || ''),
+        verificationUpdatedAt: String(vendor.verification_updated_at || ''),
+        avgResponseTime: String(vendor.avg_response_time || '< 1 hr'),
+        memberSince: String(vendor.member_since || '2025'),
+        rating: Number(vendor.rating || 4.8),
+        reviewCount: Number(vendor.review_count || 0),
+        createdAt: String(vendor.created_at),
+      },
       subscription,
       stats: {
         totalInventory: props.length,
@@ -1229,6 +1361,32 @@ export function createApiRouter() {
       .all(String(vendor.id)) as Record<string, unknown>[];
 
     res.json({ properties: rows.map(mapPropertyRow) });
+  });
+
+  router.get('/vendor/properties/:id', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+    const vendor = getVendorByUserId(req.user!.id);
+    if (!vendor) {
+      res.status(404).json({ error: 'Vendor profile not found.' });
+      return;
+    }
+    const row = db
+      .prepare(
+        `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug, v.verification_status as vendor_verification_status
+         FROM properties p
+         JOIN vendor_profiles v ON v.id = p.vendor_id
+         WHERE p.id = ?`
+      )
+      .get(req.params.id) as Record<string, unknown> | undefined;
+
+    if (!row) {
+      res.status(404).json({ error: 'Property listing not found.' });
+      return;
+    }
+    if (String(row.vendor_id) !== String(vendor.id)) {
+      res.status(403).json({ error: 'You do not have permission to access this property.' });
+      return;
+    }
+    res.json({ property: mapPropertyRow(row) });
   });
 
   const propertyFeatureSchema = z.object({
@@ -1720,6 +1878,103 @@ export function createApiRouter() {
     }
 
     res.json({ submitted: true, verificationStatus: 'pending' });
+  });
+
+  // Private KYC upload (stored outside public /uploads)
+  router.post('/vendor/kyc/upload', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
+    const vendor = getVendorByUserId(req.user!.id);
+    if (!vendor) {
+      res.status(404).json({ error: 'Vendor profile not found.' });
+      return;
+    }
+    const schema = z.object({
+      docType: z.enum(['representative_id', 'cac_cert', 'cac_form_1_1', 'scuml_cert', 'other']),
+      docLabel: z.string().trim().min(2).max(120),
+      fileName: z.string().trim().min(1).max(140),
+      mimeType: z.enum(['image/png', 'image/jpeg', 'application/pdf']),
+      dataBase64: z.string().min(10).max(7_000_000),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Allowed formats for verification documents: PDF, PNG, JPG (max 5MB).' });
+      return;
+    }
+
+    const extMap: Record<string, string> = {
+      'image/png': '.png',
+      'image/jpeg': '.jpg',
+      'application/pdf': '.pdf',
+    };
+    const docId = `kyc_${crypto.randomUUID().slice(0, 10)}`;
+    const storedName = `${docId}-${Date.now()}${extMap[parsed.data.mimeType]}`;
+    const targetPath = safeUploadPath(PRIVATE_KYC_DIR, storedName);
+    if (!targetPath) {
+      res.status(400).json({ error: 'Invalid document path.' });
+      return;
+    }
+    const cleanBase64 = parsed.data.dataBase64.replace(/^data:[^;]+;base64,/, '');
+    const buffer = Buffer.from(cleanBase64, 'base64');
+    if (buffer.length > 5 * 1024 * 1024) {
+      res.status(400).json({ error: 'Verification document exceeds 5MB limit.' });
+      return;
+    }
+    fs.writeFileSync(targetPath, buffer);
+
+    const now = new Date().toISOString();
+    const privateUrl = `/api/vendor/kyc/documents/${docId}`;
+    db.prepare(
+      `INSERT INTO kyc_documents (id, vendor_id, doc_type, doc_label, file_name, file_url, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`
+    ).run(docId, String(vendor.id), parsed.data.docType, parsed.data.docLabel, storedName, privateUrl, now);
+
+    res.status(201).json({
+      document: {
+        id: docId,
+        vendorId: String(vendor.id),
+        docType: parsed.data.docType,
+        docLabel: parsed.data.docLabel,
+        fileName: parsed.data.fileName,
+        fileUrl: privateUrl,
+        status: 'pending',
+        reviewerNote: '',
+        createdAt: now,
+      },
+    });
+  });
+
+  // Strictly authenticated owner-or-admin document retrieval
+  router.get('/vendor/kyc/documents/:docId', requireAuth, (req: AuthedRequest, res) => {
+    const doc = db
+      .prepare(
+        `SELECT d.*, v.user_id as owner_user_id
+         FROM kyc_documents d
+         JOIN vendor_profiles v ON v.id = d.vendor_id
+         WHERE d.id = ?`
+      )
+      .get(req.params.docId) as Record<string, unknown> | undefined;
+
+    if (!doc) {
+      res.status(404).json({ error: 'Verification document not found.' });
+      return;
+    }
+    const isOwner = String(doc.owner_user_id) === req.user!.id;
+    const isAdmin = req.user!.role === 'admin';
+    if (!isOwner && !isAdmin) {
+      res.status(403).json({ error: 'You do not have permission to view this document.' });
+      return;
+    }
+
+    const filePath = safeUploadPath(PRIVATE_KYC_DIR, String(doc.file_name));
+    if (!filePath || !fs.existsSync(filePath)) {
+      res.status(404).json({ error: 'Document file unavailable.' });
+      return;
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    const contentType = ext === '.pdf' ? 'application/pdf' : ext === '.png' ? 'image/png' : 'image/jpeg';
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', `inline; filename="${path.basename(filePath)}"`);
+    fs.createReadStream(filePath).pipe(res);
   });
 
   router.patch('/vendor/profile', requireAuth, requireRoles('vendor', 'agency'), (req: AuthedRequest, res) => {
@@ -2229,6 +2484,11 @@ export function createApiRouter() {
 
   router.post('/notifications/read-all', requireAuth, (req: AuthedRequest, res) => {
     db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ?').run(req.user!.id);
+    res.json({ ok: true });
+  });
+
+  router.post('/notifications/:id/read', requireAuth, (req: AuthedRequest, res) => {
+    db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?').run(req.params.id, req.user!.id);
     res.json({ ok: true });
   });
 

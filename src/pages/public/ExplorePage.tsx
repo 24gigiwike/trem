@@ -4,7 +4,6 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Filter, LayoutGrid, List, Search, ShieldCheck, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { PropertyListing } from '../../shared/types';
-import { queryLocalProperties } from '../../lib/localStore';
 import { PropertyCard } from '../../components/PropertyCard';
 
 export function ExplorePage() {
@@ -68,27 +67,7 @@ export function ExplorePage() {
   };
 
   const fetchCatalogue = useCallback(async () => {
-    const localRes = queryLocalProperties({
-      q,
-      category,
-      purpose,
-      titleDoc,
-      beds: Number(beds || 0),
-      guests: Number(guests || 0),
-      minPrice: minPrice ? Number(minPrice) : undefined,
-      maxPrice: maxPrice ? Number(maxPrice) : undefined,
-      verifiedOnly,
-      sort,
-      page,
-      limit: 12,
-    });
-    setItems(localRes.items);
-    setTotal(localRes.total);
-    setTotalPages(localRes.totalPages);
-    setCounts(localRes.categoryCounts);
-    setPurposeCounts(localRes.purposeCounts);
-    setLoading(false);
-
+    setLoading(true);
     try {
       const qs = searchParams.toString();
       const res = await apiFetch<{
@@ -98,17 +77,18 @@ export function ExplorePage() {
         categoryCounts: Record<string, number>;
         purposeCounts?: Record<string, number>;
       }>(`/api/public/properties?${qs}`);
-      if (res.items && res.items.length > localRes.items.length) {
-        setItems(res.items);
-        setTotal(res.total);
-        setTotalPages(res.totalPages);
-        setCounts(res.categoryCounts || localRes.categoryCounts);
-        setPurposeCounts(res.purposeCounts || localRes.purposeCounts);
-      }
+      setItems(res.items || []);
+      setTotal(res.total || 0);
+      setTotalPages(res.totalPages || 1);
+      setCounts(res.categoryCounts || {});
+      setPurposeCounts(res.purposeCounts || {});
     } catch {
-      // Local catalogue already rendered seamlessly
+      setItems([]);
+      setTotal(0);
+    } finally {
+      setLoading(false);
     }
-  }, [apiFetch, searchParams, q, category, purpose, titleDoc, beds, guests, minPrice, maxPrice, verifiedOnly, sort, page]);
+  }, [apiFetch, searchParams]);
 
   useEffect(() => {
     fetchCatalogue();

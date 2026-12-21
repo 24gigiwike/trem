@@ -2,11 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Lock, Megaphone, Sparkles } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import {
-  activatePromotionLocal,
-  getBillingOverviewLocal,
-  getVendorPropertiesLocal,
-} from '../../lib/localStore';
 import type { PromotionRecord, PropertyListing } from '../../shared/types';
 import {
   calculatePromotionQuote,
@@ -19,7 +14,7 @@ import { SafeImage } from '../../components/SafeImage';
 import { PriceDisplay } from '../../components/PriceDisplay';
 
 export function VendorPromotionPage() {
-  const { user, vendorProfile, refreshSession } = useApp();
+  const { user, vendorProfile, refreshSession, apiFetch } = useApp();
   const [searchParams] = useSearchParams();
 
   const [properties, setProperties] = useState<PropertyListing[]>([]);
@@ -31,16 +26,22 @@ export function VendorPromotionPage() {
   const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState('');
 
-  const loadData = () => {
+  const loadData = async () => {
     if (!vendorProfile) return;
-    const allProps = getVendorPropertiesLocal(vendorProfile.id);
-    const eligible = allProps.filter((p) => p.status === 'published');
-    setProperties(eligible);
-    if ((!selectedPropertyId || !eligible.some((p) => p.id === selectedPropertyId)) && eligible[0]) {
-      setSelectedPropertyId(eligible[0].id);
+    try {
+      const [propsRes, billingRes] = await Promise.all([
+        apiFetch<{ properties: PropertyListing[] }>('/api/vendor/properties'),
+        apiFetch<{ promotions: PromotionRecord[] }>('/api/billing/overview'),
+      ]);
+      const eligible = (propsRes.properties || []).filter((p) => p.status === 'published');
+      setProperties(eligible);
+      setSelectedPropertyId((curr) =>
+        curr && eligible.some((p) => p.id === curr) ? curr : eligible[0]?.id || ''
+      );
+      setCampaigns(billingRes.promotions || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load promotion data.');
     }
-    const billing = getBillingOverviewLocal(vendorProfile.id);
-    setCampaigns(billing.promotions);
   };
 
   useEffect(() => {
@@ -60,16 +61,21 @@ export function VendorPromotionPage() {
     setError('');
     setStatusMsg('');
     try {
-      const result = activatePromotionLocal(
-        user.id,
-        vendorProfile.id,
-        selectedProperty.id,
-        packageCode,
-        paymentMethod
-      );
+      const idempotencyKey = `promo_${crypto.randomUUID()}`;
+      const { order } = await apiFetch<{ order: { reference: string } }>('/api/billing/orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          orderType: 'promotion',
+          propertyId: selectedProperty.id,
+          packageCode,
+          paymentMethod,
+          idempotencyKey,
+        }),
+      });
+      await apiFetch(`/api/billing/sandbox-confirm/${order.reference}`, { method: 'POST' });
       await refreshSession();
-      setStatusMsg(`Promotion activated (${result.reference}). ${selectedProperty.refCode} is now boosted.`);
-      loadData();
+      setStatusMsg(`Promotion activated (${order.reference}). ${selectedProperty.refCode} is now boosted.`);
+      await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to activate promotion.');
     } finally {
@@ -189,7 +195,7 @@ export function VendorPromotionPage() {
               <h3 className="font-display font-bold text-lg text-[#0B1B48]">Payment & Activation Method</h3>
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#16A34A]">
                 <Lock className="w-3.5 h-3.5" />
-                <span>Instant Local Activation</span>
+                <span>Server-Verified Order</span>
               </span>
             </div>
 
@@ -212,7 +218,7 @@ export function VendorPromotionPage() {
             </div>
 
             <p className="text-xs text-[#5A6782]">
-              Promotion entitlement activates immediately in Nigerian Naira (₦) within your local workspace. No live card charge occurs.
+              Sandbox Billing: Promotion entitlement is recorded and verified in Nigerian Naira (₦) on your account. No live card charge occurs.
             </p>
           </div>
 

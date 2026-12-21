@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { Bookmark, Compass, Home, PlusCircle, LayoutDashboard, User, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { subscribeNewsletterLocal } from '../lib/localStore';
 import { TremLogo } from './TremLogo';
 
 export function PublicShell({ children }: { children: React.ReactNode }) {
@@ -13,32 +12,53 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
   const [newsletterMsg, setNewsletterMsg] = useState('');
 
   const portalPath = !user
-    ? '/auth'
+    ? '/auth?mode=login'
+    : user.role === 'admin'
+    ? '/admin'
     : user.role === 'seeker'
     ? '/seeker'
     : '/vendor';
 
   const handleEnlistClick = () => {
-    navigate('/vendor/add');
+    if (!user) {
+      navigate('/auth?mode=login&role=agency&next=%2Fvendor%2Fadd');
+      return;
+    }
+    if (user.role === 'vendor' || user.role === 'agency') {
+      navigate('/vendor/add');
+      return;
+    }
+    if (user.role === 'admin') {
+      navigate('/admin');
+      return;
+    }
+    navigate('/seeker');
   };
 
   const handleNewsletter = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newsletterEmail.trim()) return;
     setNewsletterStatus('loading');
-    subscribeNewsletterLocal(newsletterEmail);
+    setNewsletterMsg('');
     try {
-      await fetch('/api/public/newsletter', {
+      const res = await fetch('/api/public/newsletter', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: newsletterEmail }),
+        body: JSON.stringify({ email: newsletterEmail.trim() }),
       });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setNewsletterStatus('error');
+        setNewsletterMsg(body.error || 'Unable to subscribe right now. Please try again.');
+        return;
+      }
+      setNewsletterStatus('done');
+      setNewsletterMsg('Subscribed to verified property drops.');
+      setNewsletterEmail('');
     } catch {
-      // Local store already persisted subscription cleanly
+      setNewsletterStatus('error');
+      setNewsletterMsg('Network error. Please try again.');
     }
-    setNewsletterStatus('done');
-    setNewsletterMsg('Subscribed to verified property drops.');
-    setNewsletterEmail('');
   };
 
   return (
@@ -136,7 +156,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-white/20 bg-white/5 hover:bg-white/15 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
             >
               <User className="w-3.5 h-3.5 text-[#E8C547]" />
-              <span>{user ? `${user.firstName} Portal` : 'Sign In'}</span>
+              <span>{user ? user.firstName : 'Sign In'}</span>
             </Link>
           </div>
         </div>
@@ -172,7 +192,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
             </form>
           </div>
           {newsletterMsg && (
-            <div className="max-w-[1320px] mx-auto px-4 sm:px-6 pb-4 text-xs text-[#E8C547] flex items-center gap-1.5">
+            <div className={`max-w-[1320px] mx-auto px-4 sm:px-6 pb-4 text-xs flex items-center gap-1.5 ${newsletterStatus === 'error' ? 'text-red-300' : 'text-[#E8C547]'}`}>
               <CheckCircle2 className="w-4 h-4" />
               <span>{newsletterMsg}</span>
             </div>
@@ -260,11 +280,11 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
         </button>
         <NavLink to={portalPath} className={({ isActive }) => `flex flex-col items-center justify-center gap-0.5 ${isActive ? 'text-[#0B1B48] font-bold' : ''}`}>
           <LayoutDashboard className="w-4 h-4" />
-          <span>Workspace</span>
+          <span>Dashboard</span>
         </NavLink>
-        <NavLink to="/seeker" className={({ isActive }) => `flex flex-col items-center justify-center gap-0.5 ${isActive ? 'text-[#0B1B48] font-bold' : ''}`}>
+        <NavLink to={user ? portalPath : '/auth?mode=login'} className={({ isActive }) => `flex flex-col items-center justify-center gap-0.5 ${isActive ? 'text-[#0B1B48] font-bold' : ''}`}>
           <User className="w-4 h-4" />
-          <span>Profile</span>
+          <span>{user ? 'Account' : 'Sign In'}</span>
         </NavLink>
       </nav>
     </div>

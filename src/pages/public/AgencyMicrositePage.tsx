@@ -14,34 +14,74 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import type { AgencyTeamMember, PropertyListing } from '../../shared/types';
+import type { AgencyTeamMember, PropertyListing, VerificationStatus } from '../../shared/types';
 import { getVerificationMeta } from '../../shared/verification';
-import {
-  type AgencyDetail,
-  type AgencySummary,
-  createEnquiryLocal,
-  getLocalAgencies,
-  getLocalAgencyDetail,
-} from '../../lib/localStore';
 import { SafeImage } from '../../components/SafeImage';
 import { PropertyCard } from '../../components/PropertyCard';
 
+interface AgencySummary {
+  id: string;
+  entityType: 'agency' | 'vendor';
+  businessName: string;
+  slug: string;
+  city: string;
+  state: string;
+  country?: string;
+  rcNumber: string;
+  verificationStatus: VerificationStatus;
+  logoUrl: string;
+  rating: number;
+  reviewCount: number;
+  activeListings: number;
+}
+
+interface AgencyDetail {
+  id: string;
+  entityType: 'agency' | 'vendor';
+  businessName: string;
+  slug: string;
+  representativeName: string;
+  representativeRole: string;
+  rcNumber: string;
+  scumlNumber: string;
+  redanNumber: string;
+  lasreraLicense: string;
+  address: string;
+  abujaAddress: string;
+  city: string;
+  state: string;
+  country?: string;
+  bio: string;
+  logoUrl: string;
+  verificationStatus: VerificationStatus;
+  avgResponseTime: string;
+  memberSince: string;
+  rating: number;
+  reviewCount: number;
+  phone: string;
+  email: string;
+}
+
 export function AgenciesDirectoryPage() {
   const { apiFetch } = useApp();
-  const [agencies, setAgencies] = useState<AgencySummary[]>(() => getLocalAgencies());
-  const [loading, setLoading] = useState(false);
+  const [agencies, setAgencies] = useState<AgencySummary[]>([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const local = getLocalAgencies();
-    setAgencies(local);
+    let active = true;
     apiFetch<{ agencies: AgencySummary[] }>('/api/public/agencies')
       .then((res) => {
-        if (res.agencies && res.agencies.length > local.length) {
-          setAgencies(res.agencies);
-        }
+        if (active) setAgencies(res.agencies || []);
       })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (active) setAgencies([]);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [apiFetch]);
 
   return (
@@ -122,25 +162,32 @@ export function AgencyMicrositePage() {
   const [sentErr, setSentErr] = useState('');
 
   useEffect(() => {
-    if (!slug) return;
-    const local = getLocalAgencyDetail(slug);
-    if (local) {
-      setAgency(local.agency);
-      setTeam(local.team);
-      setProperties(local.properties);
-      setLoading(false);
-      return;
-    }
+    if (!user) return;
+    setFullName((curr) => curr || `${user.firstName} ${user.lastName}`.trim());
+    setEmail((curr) => curr || user.email);
+    setPhone((curr) => curr || user.phone);
+  }, [user]);
 
+  useEffect(() => {
+    if (!slug) return;
+    let active = true;
     setLoading(true);
     apiFetch<{ agency: AgencyDetail; team: AgencyTeamMember[]; properties: PropertyListing[] }>(`/api/public/agencies/${slug}`)
       .then((res) => {
+        if (!active) return;
         setAgency(res.agency);
-        setTeam(res.team);
-        setProperties(res.properties);
+        setTeam(res.team || []);
+        setProperties(res.properties || []);
       })
-      .catch(() => setAgency(null))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (active) setAgency(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [slug, apiFetch]);
 
   const handleInquirySubmit = async (e: React.FormEvent) => {
@@ -150,41 +197,27 @@ export function AgencyMicrositePage() {
     setSentErr('');
     setSentOk('');
 
-    createEnquiryLocal({
-      vendorId: agency.id,
-      propertyId: propertyId || null,
-      seekerId: user?.id || null,
-      fullName,
-      email,
-      phone,
-      enquiryType: 'formal',
-      purpose,
-      message,
-    });
-
     try {
-      await fetch('/api/public/enquiries', {
+      await apiFetch('/api/public/enquiries', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          agencyId: agency.id,
           vendorId: agency.id,
           propertyId: propertyId || null,
-          fullName,
-          email,
-          phone,
+          fullName: fullName.trim(),
+          email: email.trim(),
+          phone: phone.trim(),
           enquiryType: 'formal',
           purpose,
           message,
         }),
       });
-    } catch {
-      // Saved locally
+      setSentOk(`Formal inquiry transmitted to ${agency.businessName} compliance desk.`);
+      setMessage('');
+    } catch (err) {
+      setSentErr(err instanceof Error ? err.message : 'Unable to send formal inquiry. Please try again.');
+    } finally {
+      setSending(false);
     }
-
-    setSentOk(`Formal inquiry transmitted to ${agency.businessName} compliance desk.`);
-    setMessage('');
-    setSending(false);
   };
 
   if (loading) {
@@ -495,7 +528,7 @@ export function AgencyMicrositePage() {
                     required
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    placeholder="e.g. Dr. Olumide Adeleke"
+                    placeholder="Your full name"
                     className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                   />
                 </div>
@@ -507,7 +540,7 @@ export function AgencyMicrositePage() {
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="olumide@corporate.ng"
+                    placeholder="you@domain.com"
                     className="w-full px-3.5 py-2.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
                   />
                 </div>
