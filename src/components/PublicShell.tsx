@@ -5,7 +5,7 @@ import { useApp } from '../context/AppContext';
 import { TremLogo } from './TremLogo';
 
 export function PublicShell({ children }: { children: React.ReactNode }) {
-  const { user, savedIds } = useApp();
+  const { user, savedIds, apiFetch } = useApp();
   const navigate = useNavigate();
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterStatus, setNewsletterStatus] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
@@ -41,23 +41,16 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
     setNewsletterStatus('loading');
     setNewsletterMsg('');
     try {
-      const res = await fetch('/api/public/newsletter', {
+      await apiFetch('/api/public/newsletter', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: newsletterEmail.trim() }),
       });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        setNewsletterStatus('error');
-        setNewsletterMsg(body.error || 'Unable to subscribe right now. Please try again.');
-        return;
-      }
       setNewsletterStatus('done');
       setNewsletterMsg('Subscribed to verified property drops.');
       setNewsletterEmail('');
-    } catch {
+    } catch (err) {
       setNewsletterStatus('error');
-      setNewsletterMsg('Network error. Please try again.');
+      setNewsletterMsg(err instanceof Error ? err.message : 'Unable to subscribe right now. Please try again.');
     }
   };
 

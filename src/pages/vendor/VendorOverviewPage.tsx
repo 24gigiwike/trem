@@ -156,9 +156,15 @@ export function VendorOverviewPage() {
                 )}
               </div>
               <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-[#0B1B48]">
-                Welcome back, {data.vendor?.businessName || vendorProfile?.businessName || user?.firstName}
+                Welcome, {user?.firstName || data.vendor?.businessName || vendorProfile?.businessName}
               </h1>
               <p className="text-xs sm:text-sm text-[#5A6782] mt-1">
+                {data.vendor?.businessName || vendorProfile?.businessName ? (
+                  <>
+                    <strong className="text-[#0B1B48]">{data.vendor?.businessName || vendorProfile?.businessName}</strong>
+                    {' · '}
+                  </>
+                ) : null}
                 Manage your listings, buyer enquiries, subscriptions, and listing boosts from one workspace.
               </p>
             </div>

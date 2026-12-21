@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, Eye, EyeOff, KeyRound } from 'lucide-react';
 import { TremLogo } from '../../components/TremLogo';
+import { useApp } from '../../context/AppContext';
 
 export function ForgotPasswordPage() {
+  const { apiFetch } = useApp();
   const [step, setStep] = useState<'request' | 'reset' | 'done'>('request');
   const [email, setEmail] = useState('');
   const [resetToken, setResetToken] = useState('');
@@ -21,20 +23,14 @@ export function ForgotPasswordPage() {
     setError('');
     setNotice('');
     try {
-      const res = await fetch('/api/auth/forgot-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'TREMP-Client' },
-        body: JSON.stringify({ email: email.trim() }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
+      const data = await apiFetch<{
         message?: string;
         devMode?: boolean;
         devResetToken?: string;
-        error?: string;
-      };
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not process password reset request.');
-      }
+      }>('/api/auth/forgot-password', {
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim() }),
+      });
       setNotice(data.message || 'If an account matches that email, reset instructions have been prepared.');
       if (data.devMode && data.devResetToken) {
         setDevResetToken(data.devResetToken);
@@ -61,15 +57,10 @@ export function ForgotPasswordPage() {
     setSubmitting(true);
     setError('');
     try {
-      const res = await fetch('/api/auth/reset-password', {
+      await apiFetch('/api/auth/reset-password', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'TREMP-Client' },
         body: JSON.stringify({ token: resetToken.trim(), newPassword }),
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Invalid or expired reset token.');
-      }
       setStep('done');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not reset password.');

@@ -8,22 +8,16 @@ import {
   type VendorProfile,
 } from '../shared/types';
 import { getConfiguredNgnPerUsd, setConfiguredNgnPerUsd } from '../shared/currency';
+import { authAdapter, type RegisterPayload, type SessionSnapshot } from '../services/auth/authAdapter';
+import { AUTH_ADAPTER_MODE, isLocalDemoMode, type AuthAdapterMode } from '../services/auth/config';
 
 export type { PublicAccountRole };
 
-interface RegisterInput {
-  firstName: string;
-  lastName: string;
-  fullName?: string;
-  email: string;
-  phone: string;
-  password: string;
-  role: PublicAccountRole;
-  businessName?: string;
-  representativeRole?: string;
-}
+type RegisterInput = RegisterPayload;
 
 interface AppContextValue {
+  authMode: AuthAdapterMode;
+  isDemoMode: boolean;
   token: string | null;
   adminUser: UserAccount | null;
   user: UserAccount | null;
@@ -63,14 +57,6 @@ function purgeLegacyDemoStorage() {
   }
 }
 
-interface MeResponse {
-  user: UserAccount;
-  vendorProfile: VendorProfile | null;
-  subscription: SubscriptionRecord | null;
-  unreadNotifications: number;
-  savedIds?: string[];
-}
-
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [adminUser, setAdminUser] = useState<UserAccount | null>(null);
@@ -84,7 +70,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [appReady, setAppReady] = useState(false);
   const [loadingSession, setLoadingSession] = useState(true);
 
-  const applyServerContext = useCallback((data: MeResponse | null) => {
+  const applyServerContext = useCallback((data: SessionSnapshot | null) => {
     if (!data || !data.user) {
       setUser(null);
       setVendorProfile(null);
@@ -105,48 +91,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const apiFetch = useCallback(
     async <T = unknown>(url: string, options: RequestInit = {}): Promise<T> => {
-      const headers = new Headers(options.headers || {});
-      headers.set('X-Requested-With', 'TREMP-Client');
-      if (!headers.has('Content-Type') && options.body && typeof options.body === 'string') {
-        headers.set('Content-Type', 'application/json');
-      }
-      if (token) {
-        headers.set('Authorization', `Bearer ${token}`);
-      }
-      const res = await fetch(url, {
-        ...options,
-        headers,
-        credentials: 'include',
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
-      }
-      return data as T;
+      return authAdapter.request<T>(url, options, token);
     },
     [token]
   );
 
   const refreshSession = useCallback(async (): Promise<UserAccount | null> => {
-    try {
-      const res = await fetch('/api/auth/me', {
-        credentials: 'include',
-        headers: {
-          'X-Requested-With': 'TREMP-Client',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      });
-      if (!res.ok) {
-        applyServerContext(null);
-        return null;
-      }
-      const data = (await res.json()) as MeResponse;
-      applyServerContext(data);
-      return data.user;
-    } catch {
-      applyServerContext(null);
-      return null;
-    }
+    const me = await authAdapter.getSession(token);
+    applyServerContext(me);
+    return me?.user || null;
   }, [applyServerContext, token]);
 
   useEffect(() => {
@@ -157,21 +110,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (active) setAppReady(true);
     }, 600);
 
-    const loadRate = fetch('/api/public/exchange-rate')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { ngnPerUsd?: number | null; source?: string } | null) => {
+    const loadRate = authAdapter
+      .request<{ ngnPerUsd?: number | null; source?: string }>('/api/public/exchange-rate')
+      .then((data) => {
         if (!active || !data || !('ngnPerUsd' in data)) return;
         setConfiguredNgnPerUsd(data.ngnPerUsd ?? null, data.source);
         setNgnPerUsd(getConfiguredNgnPerUsd());
       })
       .catch(() => {});
 
-    const loadMe = fetch('/api/auth/me', {
-      credentials: 'include',
-      headers: { 'X-Requested-With': 'TREMP-Client' },
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: MeResponse | null) => {
+    const loadMe = authAdapter
+      .getSession(null)
+      .then((data) => {
         if (!active) return;
         applyServerContext(data);
       })
@@ -195,100 +145,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(
     async (email: string, password: string, rememberMe = false): Promise<UserAccount> => {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'TREMP-Client',
-        },
-        body: JSON.stringify({ email: email.trim(), password, rememberMe }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        token?: string;
-        user?: UserAccount;
-        error?: string;
-      };
-      if (!res.ok || !data.user) {
-        throw new Error(data.error || 'Invalid email or password.');
-      }
-      if (data.token && data.user.role === 'admin') {
-        setToken(data.token);
-        setAdminUser(data.user);
+      const res = await authAdapter.login(email, password, rememberMe);
+      const nextToken = res.token || null;
+      setToken(nextToken);
+      if (res.user.role === 'admin') {
+        setAdminUser(res.user);
       } else {
-        setToken(null);
         setAdminUser(null);
       }
-      const meRes = await fetch('/api/auth/me', {
-        credentials: 'include',
-        headers: {
-          'X-Requested-With': 'TREMP-Client',
-          ...(data.token ? { Authorization: `Bearer ${data.token}` } : {}),
-        },
-      });
-      if (meRes.ok) {
-        const me = (await meRes.json()) as MeResponse;
+      const me = await authAdapter.getSession(nextToken);
+      if (me) {
         applyServerContext(me);
         return me.user;
       }
-      setUser(data.user);
-      return data.user;
+      setUser(res.user);
+      return res.user;
     },
     [applyServerContext]
   );
 
   const register = useCallback(
     async (input: RegisterInput): Promise<UserAccount> => {
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'TREMP-Client',
-        },
-        body: JSON.stringify({
-          firstName: input.firstName.trim(),
-          lastName: input.lastName.trim(),
-          fullName: input.fullName?.trim() || `${input.firstName.trim()} ${input.lastName.trim()}`,
-          email: input.email.trim(),
-          phone: input.phone.trim(),
-          password: input.password,
-          role: input.role,
-          businessName: input.businessName?.trim() || undefined,
-          representativeRole: input.representativeRole?.trim() || undefined,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        token?: string;
-        user?: UserAccount;
-        vendorProfile?: VendorProfile | null;
-        error?: string;
-      };
-      if (!res.ok || !data.user) {
-        throw new Error(data.error || 'Unable to create account.');
-      }
-      setToken(null);
+      const res = await authAdapter.register(input);
+      const nextToken = res.token || null;
+      setToken(nextToken);
       setAdminUser(null);
-      const meRes = await fetch('/api/auth/me', {
-        credentials: 'include',
-        headers: {
-          'X-Requested-With': 'TREMP-Client',
-          ...(data.token ? { Authorization: `Bearer ${data.token}` } : {}),
-        },
-      });
-      if (meRes.ok) {
-        const me = (await meRes.json()) as MeResponse;
+      const me = await authAdapter.getSession(nextToken);
+      if (me) {
         applyServerContext(me);
         return me.user;
       }
       applyServerContext({
-        user: data.user,
-        vendorProfile: data.vendorProfile || null,
+        user: res.user,
+        vendorProfile: res.vendorProfile || null,
         subscription: null,
         unreadNotifications: 1,
         savedIds: [],
       });
-      return data.user;
+      return res.user;
     },
     [applyServerContext]
   );
@@ -327,18 +221,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    try {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'X-Requested-With': 'TREMP-Client',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      });
-    } catch {
-      // Clear local state regardless
-    }
+    await authAdapter.logout(token);
     setToken(null);
     setAdminUser(null);
     applyServerContext(null);
@@ -371,6 +254,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppContext.Provider
       value={{
+        authMode: AUTH_ADAPTER_MODE,
+        isDemoMode: isLocalDemoMode(),
         token,
         adminUser,
         user,

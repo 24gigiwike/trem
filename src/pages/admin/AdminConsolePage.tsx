@@ -57,8 +57,9 @@ interface AdminVendorRow {
 }
 
 export function AdminConsolePage() {
-  const { adminUser, apiFetch, setAdminSession, logoutAdmin } = useApp();
+  const { adminUser, isDemoMode, apiFetch, setAdminSession, logoutAdmin } = useApp();
   const navigate = useNavigate();
+  const [confirmReset, setConfirmReset] = useState(false);
 
   const [adminStatus, setAdminStatus] = useState<{ envConfigured: boolean; claimed: boolean } | null>(null);
   const [adminEmail, setAdminEmail] = useState('admin@tremp.africa');
@@ -260,6 +261,22 @@ export function AdminConsolePage() {
       });
     }, `User account marked ${status}.`);
 
+  const handleResetDemoData = async () => {
+    setActionErr('');
+    setActionMsg('');
+    try {
+      await apiFetch('/api/admin/demo/reset', {
+        method: 'POST',
+        body: JSON.stringify({ confirm: 'RESET_DEMO_DATA' }),
+      });
+      setConfirmReset(false);
+      await logoutAdmin();
+      navigate('/');
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'Unable to reset demo data.');
+    }
+  };
+
   if (!isAdmin) {
     const firstRunClaim = adminStatus && !adminStatus.envConfigured && !adminStatus.claimed;
     return (
@@ -394,6 +411,39 @@ export function AdminConsolePage() {
                 usdClassName="text-xs font-medium text-[#5A6782] mt-1 tabular-nums"
               />
             </div>
+            {isDemoMode && (
+              <div className="bg-[#FEF9C3]/60 rounded-lg border border-[#E8C547] p-5 lg:col-span-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs text-[#0B1B48]">
+                  <strong>Local Demo Data Controls (Admin Only):</strong> Permanently clears all locally stored demo accounts, properties, orders, and verification records. Requires explicit confirmation and never runs automatically.
+                </div>
+                {!confirmReset ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(true)}
+                    className="px-4 py-2 rounded-md bg-white border border-red-300 text-red-700 text-xs font-bold whitespace-nowrap hover:bg-red-50"
+                  >
+                    Reset Demo Data
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(false)}
+                      className="px-3 py-2 rounded-md bg-white border border-[#DCE3F0] text-xs font-bold"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetDemoData}
+                      className="px-4 py-2 rounded-md bg-red-600 text-white text-xs font-bold whitespace-nowrap"
+                    >
+                      Confirm Full Reset
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -483,7 +533,7 @@ export function AdminConsolePage() {
                       {v.documents.map((doc) => (
                         <a
                           key={doc.id}
-                          href={`/api/vendor/kyc/documents/${doc.id}`}
+                          href={doc.fileUrl || `/api/vendor/kyc/documents/${doc.id}`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] hover:bg-[#EEF2FA] text-[11px] font-bold text-[#1B3688]"
