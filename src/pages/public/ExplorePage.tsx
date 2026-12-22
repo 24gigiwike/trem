@@ -485,7 +485,7 @@ export function ExplorePage() {
               </p>
             </div>
             <div className="flex flex-wrap gap-3 shrink-0">
-              <Link to="/auth?role=agency" className="px-5 py-2.5 rounded-md bg-[#E8C547] text-[#0B1B48] text-xs font-bold whitespace-nowrap">
+              <Link to="/auth" className="px-5 py-2.5 rounded-md bg-[#E8C547] text-[#0B1B48] text-xs font-bold whitespace-nowrap">
                 Enlist Property Now
               </Link>
               <Link to="/pricing" className="px-5 py-2.5 rounded-md bg-white/10 hover:bg-white/20 text-white text-xs font-bold whitespace-nowrap">

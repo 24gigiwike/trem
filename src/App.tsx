@@ -78,7 +78,7 @@ function RequireVendor({ children }: { children: React.ReactNode }) {
 
   if (!user) {
     const next = encodeURIComponent(`${location.pathname}${location.search}`);
-    return <Navigate to={`/auth?mode=login&role=agency&next=${next}`} replace />;
+    return <Navigate to={`/auth?mode=login&next=${next}`} replace />;
   }
 
   if (user.role === 'seeker') {
@@ -376,11 +376,19 @@ function AppRoutes() {
           }
         />
         <Route
+          path="/onboarding"
+          element={
+            <RequireAuth>
+              <VendorOnboardingPage />
+            </RequireAuth>
+          }
+        />
+        <Route
           path="/vendor/onboarding"
           element={
-            <RequireVendor>
+            <RequireAuth>
               <VendorOnboardingPage />
-            </RequireVendor>
+            </RequireAuth>
           }
         />
 

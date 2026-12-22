@@ -57,6 +57,22 @@ export interface DemoKycDocRecord {
   uploadedAt: string;
 }
 
+export interface DemoPropertyLegalDocRecord {
+  id: string;
+  propertyId: string;
+  vendorId: string;
+  userId: string;
+  docType: string;
+  docLabel: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  dataUrl: string;
+  status: string;
+  reviewerNote: string;
+  createdAt: string;
+}
+
 export interface DemoVerificationAppRecord {
   id: string;
   vendorId: string;
@@ -97,6 +113,7 @@ export const DEMO_STORES = {
   paymentOrders: 'payment_orders',
   verificationApplications: 'verification_applications',
   kycDocuments: 'kyc_documents',
+  propertyLegalDocs: 'property_legal_docs',
   enquiries: 'enquiries',
   savedProperties: 'saved_properties',
   notifications: 'notifications',
@@ -158,6 +175,12 @@ function createStores(db: IDBDatabase) {
   }
   if (!db.objectStoreNames.contains(DEMO_STORES.kycDocuments)) {
     const s = db.createObjectStore(DEMO_STORES.kycDocuments, { keyPath: 'id' });
+    s.createIndex('vendorId', 'vendorId', { unique: false });
+    s.createIndex('userId', 'userId', { unique: false });
+  }
+  if (!db.objectStoreNames.contains(DEMO_STORES.propertyLegalDocs)) {
+    const s = db.createObjectStore(DEMO_STORES.propertyLegalDocs, { keyPath: 'id' });
+    s.createIndex('propertyId', 'propertyId', { unique: false });
     s.createIndex('vendorId', 'vendorId', { unique: false });
     s.createIndex('userId', 'userId', { unique: false });
   }

@@ -5,6 +5,7 @@ import type { PropertyListing } from '../shared/types';
 import { useApp } from '../context/AppContext';
 import { SafeImage } from './SafeImage';
 import { PriceDisplay } from './PriceDisplay';
+import { PropertyShareButton } from './PropertyShareButton';
 
 export function PropertyCard({ property, compact = false }: { property: PropertyListing; compact?: boolean }) {
   const { savedIds, toggleSaved } = useApp();
@@ -216,6 +217,7 @@ export function PropertyCard({ property, compact = false }: { property: Property
               <span className="text-xs text-[#5A6782] truncate">{property.vendorName}</span>
             )}
             <div className="flex items-center gap-1.5 shrink-0">
+              <PropertyShareButton property={property} variant="icon" />
               <Link
                 to={`/properties/${property.refCode}?action=enquire`}
                 title="Direct Inquiry"

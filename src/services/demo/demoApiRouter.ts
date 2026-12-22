@@ -24,6 +24,7 @@ import {
   type DemoKycDocRecord,
   type DemoMetaRecord,
   type DemoOrderRecord,
+  type DemoPropertyLegalDocRecord,
   type DemoPropertyRecord,
   type DemoResetTokenRecord,
   type DemoSavedRecord,
@@ -40,9 +41,17 @@ import {
   SUBSCRIPTION_PLANS,
 } from '../../shared/commercial';
 import {
+  ALLOWED_LEGAL_DOC_MIME_TYPES,
+  getLegalTitleCategoryLabel,
+  LEGAL_TITLE_DOC_CATEGORIES,
+  MAX_LEGAL_DOC_SIZE_BYTES,
+} from '../../shared/legalDocs';
+import {
   isCompanyVerificationEligible,
   isVendorRole,
   type AuditLogEntry,
+  type LegalDocStatus,
+  type LegalTitleDocType,
   type BoostPackageCode,
   type EnquiryRecord,
   type NotificationItem,
@@ -84,6 +93,9 @@ function toPublicUser(u: DemoUserRecord): UserAccount {
     role: u.role,
     status: u.status,
     emailVerified: u.emailVerified,
+    avatarUrl: u.avatarUrl || '',
+    onboardingStep: u.onboardingStep ?? 1,
+    onboardingCompleted: Boolean(u.onboardingCompleted),
     createdAt: u.createdAt,
   };
 }
@@ -364,10 +376,10 @@ export async function handleDemoRequest<T = unknown>(
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
     const phone = String(body.phone || '').trim();
-    const roleRaw = String(body.role || 'seeker') as PublicAccountRole;
+    const roleRaw = String(body.role || '').trim() as PublicAccountRole;
     const validRoles: string[] = ['seeker', 'owner', 'estate_agent', 'developer', 'vendor', 'agency'];
-    if (!validRoles.includes(roleRaw)) {
-      throw new DemoApiError(400, 'Please choose a valid account type.');
+    if (!roleRaw || !validRoles.includes(roleRaw)) {
+      throw new DemoApiError(400, 'Please explicitly select your account type (Property Seeker, Owner, Estate Agent, or Developer).');
     }
     const role: PublicAccountRole =
       roleRaw === ('vendor' as string) ? 'owner' : roleRaw === ('agency' as string) ? 'estate_agent' : roleRaw;
@@ -544,7 +556,15 @@ export async function handleDemoRequest<T = unknown>(
     if (!lastName) {
       throw new DemoApiError(400, 'Last name is required.');
     }
-    const updated: DemoUserRecord = { ...user, firstName, lastName, phone };
+    const updated: DemoUserRecord = {
+      ...user,
+      firstName,
+      lastName,
+      phone,
+      avatarUrl: typeof body.avatarUrl === 'string' ? body.avatarUrl : user.avatarUrl,
+      onboardingStep: typeof body.onboardingStep === 'number' ? Math.min(Math.max(Math.round(body.onboardingStep), 1), 7) : user.onboardingStep,
+      onboardingCompleted: typeof body.onboardingCompleted === 'boolean' ? body.onboardingCompleted : user.onboardingCompleted,
+    };
     await idbPut(DEMO_STORES.users, updated);
 
     if (isVendorRole(user.role)) {
@@ -576,24 +596,90 @@ export async function handleDemoRequest<T = unknown>(
   if (method === 'PATCH' && pathname === '/auth/account-type') {
     const user = await requireAuth(headers);
     const body = parseJsonBody(options.body);
-    const nextRole = String(body.role || '');
-    if (nextRole !== 'estate_agent' && nextRole !== 'developer') {
-      throw new DemoApiError(400, 'Choose Estate Agent or Developer.');
+    const nextRole = String(body.role || '') as PublicAccountRole;
+    if (!['seeker', 'owner', 'estate_agent', 'developer'].includes(nextRole)) {
+      throw new DemoApiError(400, 'Choose Property Seeker, Owner, Estate Agent, or Developer.');
     }
-    if (user.role !== 'owner' && user.role !== 'vendor') {
-      throw new DemoApiError(403, 'Only Owner accounts can switch directly to Estate Agent or Developer.');
+    const vpExisting = await idbGetByIndex<VendorProfile>(DEMO_STORES.profiles, 'userId', user.id);
+    if (vpExisting?.companyLocked && (nextRole === 'seeker' || nextRole === 'owner')) {
+      throw new DemoApiError(
+        403,
+        'Your verified company profile is locked. Contact Help & Support to request changes that affect verification.'
+      );
     }
     const updated: DemoUserRecord = { ...user, role: nextRole };
     await idbPut(DEMO_STORES.users, updated);
-    const vp = await idbGetByIndex<VendorProfile>(DEMO_STORES.profiles, 'userId', user.id);
-    if (vp) {
-      await idbPut(DEMO_STORES.profiles, { ...vp, entityType: nextRole });
+
+    if (isVendorRole(nextRole)) {
+      if (vpExisting) {
+        await idbPut(DEMO_STORES.profiles, { ...vpExisting, entityType: nextRole as VendorProfile['entityType'] });
+      } else {
+        const defaultSuffix =
+          nextRole === 'estate_agent' ? ' Realty' : nextRole === 'developer' ? ' Developments' : ' Properties';
+        const businessName = `${user.firstName} ${user.lastName}${defaultSuffix}`;
+        const slug = `${sanitizeSlug(businessName) || user.id}-${generateId('s').slice(-4)}`;
+        const now = new Date().toISOString();
+        const newVp: VendorProfile = {
+          id: generateId('vnd'),
+          userId: user.id,
+          entityType: nextRole as VendorProfile['entityType'],
+          businessName,
+          slug,
+          representativeName: `${user.firstName} ${user.lastName}`,
+          representativeRole:
+            nextRole === 'estate_agent'
+              ? 'Estate Agent / Principal Broker'
+              : nextRole === 'developer'
+                ? 'Property Developer'
+                : 'Property Owner',
+          businessEmail: user.email,
+          businessPhone: user.phone,
+          rcNumber: '',
+          tinNumber: '',
+          scumlNumber: '',
+          redanNumber: '',
+          lasreraLicense: '',
+          address: '',
+          abujaAddress: '',
+          city: 'Lagos',
+          state: 'Lagos',
+          country: 'Nigeria',
+          bio: `${businessName} — Registered on TREMP.`,
+          logoUrl: '',
+          verificationStatus: 'not_started',
+          verificationNotes: '',
+          verificationProvider: 'manual_review',
+          verificationReference: '',
+          identityStatus: 'not_started',
+          identityNotes: '',
+          companyLocked: false,
+          websiteStatus: 'not_requested',
+          websiteUrl: '',
+          onboardingStep: 4,
+          onboardingCompleted: false,
+          avgResponseTime: 'New account',
+          memberSince: String(new Date().getFullYear()),
+          rating: 5.0,
+          reviewCount: 0,
+          createdAt: now,
+        };
+        await idbPut(DEMO_STORES.profiles, newVp);
+      }
     }
+
     await writeNotification(
       user.id,
       'Account Type Updated',
-      `Your account is now set to ${nextRole === 'estate_agent' ? 'Estate Agent' : 'Developer'}.`,
-      '/vendor/verification'
+      `Your account is now set to ${
+        nextRole === 'seeker'
+          ? 'Property Seeker'
+          : nextRole === 'owner'
+            ? 'Owner'
+            : nextRole === 'estate_agent'
+              ? 'Estate Agent'
+              : 'Developer'
+      }.`,
+      nextRole === 'seeker' ? '/account/profile' : '/vendor/dashboard'
     );
     return { updated: true, role: nextRole } as T;
   }
@@ -921,15 +1007,19 @@ export async function handleDemoRequest<T = unknown>(
     return { subscribed: true, message: 'Subscribed to verified property drops.' } as T;
   }
 
-  // ========== UPLOADS (Browser Data URL) ==========
+  // ========== UPLOADS (Browser Data URL — accepts FormData or JSON base64) ==========
   if (method === 'POST' && pathname === '/uploads') {
     await requireAuth(headers);
     if (options.body instanceof FormData) {
       const file = options.body.get('file');
       if (file instanceof File) {
         const dataUrl = await fileToDataUrl(file);
-        return { url: dataUrl } as T;
+        return { url: dataUrl, fileUrl: dataUrl } as T;
       }
+    }
+    const body = parseJsonBody(options.body);
+    if (typeof body.dataBase64 === 'string' && body.dataBase64.startsWith('data:')) {
+      return { url: body.dataBase64, fileUrl: body.dataBase64 } as T;
     }
     throw new DemoApiError(400, 'Please select a valid image file.');
   }
@@ -1077,13 +1167,14 @@ export async function handleDemoRequest<T = unknown>(
       priceUnit: String(body.priceUnit || 'Outright'),
       shortletDetails: (body.shortletDetails as PropertyListing['shortletDetails']) || null,
       address: String(body.address || ''),
+      buildingNumber: String(body.buildingNumber || ''),
       corridor: String(body.corridor || ''),
       lga: String(body.lga || ''),
       city: String(body.city || 'Lagos'),
       state: String(body.state || 'Lagos'),
       country: String(body.country || 'Nigeria'),
-      latitude: Number(body.latitude || 6.45),
-      longitude: Number(body.longitude || 3.45),
+      latitude: typeof body.latitude === 'number' && !Number.isNaN(body.latitude) ? body.latitude : null,
+      longitude: typeof body.longitude === 'number' && !Number.isNaN(body.longitude) ? body.longitude : null,
       beaconRef: String(body.beaconRef || ''),
       bedrooms: Number(body.bedrooms || 0),
       bathrooms: Number(body.bathrooms || 0),
@@ -1094,6 +1185,8 @@ export async function handleDemoRequest<T = unknown>(
       titleDocType: String(body.titleDocType || ''),
       surveyPlanNo: String(body.surveyPlanNo || ''),
       bureauFileNo: String(body.bureauFileNo || ''),
+      legalDocStatus: 'not_submitted',
+      legalDocNote: '',
       scumlCleared: false,
       walkScore: 80,
       amenities: Array.isArray(body.amenities) ? (body.amenities as string[]) : [],
@@ -1112,6 +1205,183 @@ export async function handleDemoRequest<T = unknown>(
     };
     await idbPut(DEMO_STORES.properties, newProp);
     return { property: newProp } as T;
+  }
+
+  // Private property legal title documents (separate from company KYC & public images)
+  const propLegalMatch = pathname.match(/^\/vendor\/properties\/([^/]+)\/legal-docs$/);
+  if (propLegalMatch) {
+    const { user, vendor } = await requireVendor(headers);
+    const propId = decodeURIComponent(propLegalMatch[1]);
+    const prop = await idbGet<DemoPropertyRecord>(DEMO_STORES.properties, propId);
+    if (!prop || prop.vendorId !== vendor.id) {
+      throw new DemoApiError(404, 'Property not found in your account.');
+    }
+
+    if (method === 'GET') {
+      const docs = await idbGetAllByIndex<DemoPropertyLegalDocRecord>(DEMO_STORES.propertyLegalDocs, 'propertyId', propId);
+      docs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return {
+        legalDocStatus: prop.legalDocStatus || 'not_submitted',
+        legalDocNote: prop.legalDocNote || '',
+        documents: docs.map((d) => ({
+          id: d.id,
+          propertyId: d.propertyId,
+          vendorId: d.vendorId,
+          docType: d.docType as LegalTitleDocType,
+          docLabel: d.docLabel,
+          fileName: d.fileName,
+          mimeType: d.mimeType,
+          fileSize: d.fileSize,
+          fileUrl: d.dataUrl,
+          status: d.status as LegalDocStatus,
+          reviewerNote: d.reviewerNote,
+          createdAt: d.createdAt,
+        })),
+      } as T;
+    }
+
+    if (method === 'POST') {
+      let docType = '';
+      let fileName = '';
+      let mimeType = '';
+      let fileSize = 0;
+      let dataUrl = '';
+      let replaceId = '';
+
+      if (options.body instanceof FormData) {
+        const file = options.body.get('file');
+        docType = String(options.body.get('docType') || '');
+        replaceId = String(options.body.get('replaceId') || '');
+        if (!(file instanceof File)) {
+          throw new DemoApiError(400, 'Please choose a PDF, JPG, or PNG file to upload.');
+        }
+        fileName = file.name;
+        mimeType = file.type;
+        fileSize = file.size;
+        if (!(ALLOWED_LEGAL_DOC_MIME_TYPES as readonly string[]).includes(mimeType)) {
+          throw new DemoApiError(400, 'Only PDF, JPG, and PNG legal documents are accepted.');
+        }
+        if (fileSize > MAX_LEGAL_DOC_SIZE_BYTES) {
+          throw new DemoApiError(400, 'File size exceeds the 8MB limit.');
+        }
+        dataUrl = await fileToDataUrl(file);
+      } else {
+        const body = parseJsonBody(options.body);
+        docType = String(body.docType || '');
+        fileName = String(body.fileName || '');
+        mimeType = String(body.mimeType || '');
+        fileSize = Number(body.fileSize || 0);
+        dataUrl = String(body.dataBase64 || '');
+        replaceId = String(body.replaceId || '');
+        if (!dataUrl.startsWith('data:')) {
+          throw new DemoApiError(400, 'Please provide a valid document file.');
+        }
+        if (!(ALLOWED_LEGAL_DOC_MIME_TYPES as readonly string[]).includes(mimeType)) {
+          throw new DemoApiError(400, 'Only PDF, JPG, and PNG legal documents are accepted.');
+        }
+        if (fileSize > MAX_LEGAL_DOC_SIZE_BYTES) {
+          throw new DemoApiError(400, 'File size exceeds the 8MB limit.');
+        }
+      }
+
+      if (!LEGAL_TITLE_DOC_CATEGORIES.some((c) => c.value === docType)) {
+        throw new DemoApiError(400, 'Select a valid legal title document category.');
+      }
+
+      if (replaceId) {
+        const prev = await idbGet<DemoPropertyLegalDocRecord>(DEMO_STORES.propertyLegalDocs, replaceId);
+        if (prev && prev.propertyId === propId && prev.vendorId === vendor.id) {
+          await idbDelete(DEMO_STORES.propertyLegalDocs, replaceId);
+        }
+      }
+
+      const now = new Date().toISOString();
+      const doc: DemoPropertyLegalDocRecord = {
+        id: generateId('ldoc'),
+        propertyId: propId,
+        vendorId: vendor.id,
+        userId: user.id,
+        docType,
+        docLabel: getLegalTitleCategoryLabel(docType),
+        fileName,
+        mimeType,
+        fileSize,
+        dataUrl,
+        status: 'documents_uploaded', // NEVER auto-approved
+        reviewerNote: '',
+        createdAt: now,
+      };
+      await idbPut(DEMO_STORES.propertyLegalDocs, doc);
+
+      const nextStatus: LegalDocStatus =
+        prop.legalDocStatus === 'under_review' || prop.legalDocStatus === 'awaiting_review'
+          ? prop.legalDocStatus
+          : 'documents_uploaded';
+      await idbPut(DEMO_STORES.properties, { ...prop, legalDocStatus: nextStatus, updatedAt: now });
+
+      return {
+        uploaded: true,
+        legalDocStatus: nextStatus,
+        document: {
+          id: doc.id,
+          propertyId: doc.propertyId,
+          vendorId: doc.vendorId,
+          docType: doc.docType,
+          docLabel: doc.docLabel,
+          fileName: doc.fileName,
+          mimeType: doc.mimeType,
+          fileSize: doc.fileSize,
+          fileUrl: doc.dataUrl,
+          status: doc.status,
+          reviewerNote: doc.reviewerNote,
+          createdAt: doc.createdAt,
+        },
+      } as T;
+    }
+  }
+
+  const propLegalSubmitMatch = pathname.match(/^\/vendor\/properties\/([^/]+)\/legal-docs\/submit$/);
+  if (method === 'POST' && propLegalSubmitMatch) {
+    const { vendor } = await requireVendor(headers);
+    const propId = decodeURIComponent(propLegalSubmitMatch[1]);
+    const prop = await idbGet<DemoPropertyRecord>(DEMO_STORES.properties, propId);
+    if (!prop || prop.vendorId !== vendor.id) {
+      throw new DemoApiError(404, 'Property not found in your account.');
+    }
+    const docs = await idbGetAllByIndex<DemoPropertyLegalDocRecord>(DEMO_STORES.propertyLegalDocs, 'propertyId', propId);
+    if (docs.length === 0) {
+      throw new DemoApiError(400, 'Upload at least one legal title document before submitting for review.');
+    }
+    for (const d of docs) {
+      await idbPut(DEMO_STORES.propertyLegalDocs, { ...d, status: 'awaiting_review' });
+    }
+    await idbPut(DEMO_STORES.properties, {
+      ...prop,
+      legalDocStatus: 'awaiting_review',
+      updatedAt: new Date().toISOString(),
+    });
+    return { submitted: true, legalDocStatus: 'awaiting_review' } as T;
+  }
+
+  const propLegalDeleteMatch = pathname.match(/^\/vendor\/properties\/([^/]+)\/legal-docs\/([^/]+)$/);
+  if (method === 'DELETE' && propLegalDeleteMatch) {
+    const { vendor } = await requireVendor(headers);
+    const propId = decodeURIComponent(propLegalDeleteMatch[1]);
+    const docId = decodeURIComponent(propLegalDeleteMatch[2]);
+    const prop = await idbGet<DemoPropertyRecord>(DEMO_STORES.properties, propId);
+    if (!prop || prop.vendorId !== vendor.id) {
+      throw new DemoApiError(404, 'Property not found in your account.');
+    }
+    const doc = await idbGet<DemoPropertyLegalDocRecord>(DEMO_STORES.propertyLegalDocs, docId);
+    if (!doc || doc.propertyId !== propId || doc.vendorId !== vendor.id) {
+      throw new DemoApiError(404, 'Document not found.');
+    }
+    await idbDelete(DEMO_STORES.propertyLegalDocs, docId);
+    const remaining = await idbGetAllByIndex<DemoPropertyLegalDocRecord>(DEMO_STORES.propertyLegalDocs, 'propertyId', propId);
+    if (remaining.length === 0) {
+      await idbPut(DEMO_STORES.properties, { ...prop, legalDocStatus: 'not_submitted', updatedAt: new Date().toISOString() });
+    }
+    return { deleted: true, remainingCount: remaining.length } as T;
   }
 
   const vendorPropMatch = pathname.match(/^\/vendor\/properties\/([^/]+)$/);
@@ -1135,6 +1405,12 @@ export async function handleDemoRequest<T = unknown>(
         ownerId: existing.ownerId,
         vendorId: existing.vendorId,
         refCode: existing.refCode,
+        // Never allow client PATCH to self-approve legal documents
+        legalDocStatus: existing.legalDocStatus,
+        legalDocNote: existing.legalDocNote,
+        // Preserve existing coordinates if omitted
+        latitude: typeof body.latitude === 'number' && !Number.isNaN(body.latitude) ? body.latitude : existing.latitude,
+        longitude: typeof body.longitude === 'number' && !Number.isNaN(body.longitude) ? body.longitude : existing.longitude,
         updatedAt: new Date().toISOString(),
       };
       await idbPut(DEMO_STORES.properties, updated);
@@ -1633,7 +1909,62 @@ export async function handleDemoRequest<T = unknown>(
   if (method === 'GET' && pathname === '/admin/listings') {
     await requireAdmin(headers);
     const props = await idbGetAll<DemoPropertyRecord>(DEMO_STORES.properties);
-    return { listings: props } as T;
+    const allDocs = await idbGetAll<DemoPropertyLegalDocRecord>(DEMO_STORES.propertyLegalDocs);
+    const listingsWithDocs = props.map((p) => ({
+      ...p,
+      legalDocuments: allDocs
+        .filter((d) => d.propertyId === p.id)
+        .map((d) => ({
+          id: d.id,
+          propertyId: d.propertyId,
+          vendorId: d.vendorId,
+          docType: d.docType,
+          docLabel: d.docLabel,
+          fileName: d.fileName,
+          mimeType: d.mimeType,
+          fileSize: d.fileSize,
+          fileUrl: d.dataUrl,
+          status: d.status,
+          reviewerNote: d.reviewerNote,
+          createdAt: d.createdAt,
+        })),
+    }));
+    return { listings: listingsWithDocs } as T;
+  }
+
+  const adminLegalReviewMatch = pathname.match(/^\/admin\/listings\/([^/]+)\/legal-docs\/review$/);
+  if (method === 'POST' && adminLegalReviewMatch) {
+    const admin = await requireAdmin(headers);
+    const propId = decodeURIComponent(adminLegalReviewMatch[1]);
+    const prop = await idbGet<DemoPropertyRecord>(DEMO_STORES.properties, propId);
+    if (!prop) throw new DemoApiError(404, 'Property not found.');
+    const body = parseJsonBody(options.body);
+    const status = String(body.status || 'under_review') as LegalDocStatus;
+    const validStatuses: LegalDocStatus[] = [
+      'not_submitted',
+      'documents_uploaded',
+      'awaiting_review',
+      'under_review',
+      'additional_documents_required',
+      'approved',
+      'rejected',
+    ];
+    if (!validStatuses.includes(status)) {
+      throw new DemoApiError(400, 'Invalid legal documentation status.');
+    }
+    const note = String(body.note || '').trim();
+    const docs = await idbGetAllByIndex<DemoPropertyLegalDocRecord>(DEMO_STORES.propertyLegalDocs, 'propertyId', propId);
+    for (const d of docs) {
+      await idbPut(DEMO_STORES.propertyLegalDocs, { ...d, status, reviewerNote: note });
+    }
+    await idbPut(DEMO_STORES.properties, {
+      ...prop,
+      legalDocStatus: status,
+      legalDocNote: note,
+      updatedAt: new Date().toISOString(),
+    });
+    await writeAuditLog(admin.id, 'admin', 'DEMO_LEGAL_DOC_REVIEW', 'property', propId, `${status}${note ? `: ${note}` : ''}`);
+    return { updated: true, legalDocStatus: status } as T;
   }
 
   const modMatch = pathname.match(/^\/admin\/listings\/([^/]+)\/moderate$/);

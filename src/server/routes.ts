@@ -32,6 +32,13 @@ import { EXCHANGE_RATE_CONFIG, getConfiguredNgnPerUsd } from '../shared/currency
 import { normalizeFeaturesList } from '../shared/features.ts';
 import type { PlanCode } from '../shared/types.ts';
 
+import {
+  ALLOWED_LEGAL_DOC_MIME_TYPES,
+  LEGAL_TITLE_DOC_CATEGORIES,
+  MAX_LEGAL_DOC_SIZE_BYTES,
+  getLegalTitleCategoryLabel,
+} from '../shared/legalDocs.ts';
+
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
 if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -40,6 +47,11 @@ if (!fs.existsSync(UPLOADS_DIR)) {
 const PRIVATE_KYC_DIR = path.resolve(process.cwd(), 'private_uploads', 'kyc');
 if (!fs.existsSync(PRIVATE_KYC_DIR)) {
   fs.mkdirSync(PRIVATE_KYC_DIR, { recursive: true });
+}
+
+const PRIVATE_LEGAL_DOCS_DIR = path.resolve(process.cwd(), 'private_uploads', 'legal_docs');
+if (!fs.existsSync(PRIVATE_LEGAL_DOCS_DIR)) {
+  fs.mkdirSync(PRIVATE_LEGAL_DOCS_DIR, { recursive: true });
 }
 
 type DbUserRole = 'seeker' | 'owner' | 'estate_agent' | 'developer' | 'vendor' | 'agency' | 'admin';
@@ -56,6 +68,9 @@ interface AuthedUser {
   role: DbUserRole;
   status: string;
   emailVerified: boolean;
+  avatarUrl?: string;
+  onboardingStep?: number;
+  onboardingCompleted?: boolean;
 }
 
 interface AuthedRequest extends Request {
@@ -86,7 +101,7 @@ function resolveUser(req: AuthedRequest): AuthedUser | null {
   const tokenHash = hashToken(extracted.token);
   const row = db
     .prepare(
-      `SELECT u.id, u.email, u.first_name, u.last_name, u.phone, u.role, u.status, u.email_verified, s.expires_at
+      `SELECT u.id, u.email, u.first_name, u.last_name, u.phone, u.role, u.status, u.email_verified, u.avatar_url, u.onboarding_step, u.onboarding_completed, s.expires_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?`
@@ -114,6 +129,9 @@ function resolveUser(req: AuthedRequest): AuthedUser | null {
     role: row.role as AuthedUser['role'],
     status: String(row.status),
     emailVerified: Boolean(row.email_verified),
+    avatarUrl: String(row.avatar_url || ''),
+    onboardingStep: Number(row.onboarding_step || 1),
+    onboardingCompleted: Boolean(row.onboarding_completed),
   };
 }
 
@@ -203,13 +221,14 @@ function mapPropertyRow(row: Record<string, unknown>) {
       ? (JSON.parse(String(row.shortlet_details_json)) as Record<string, unknown>)
       : null,
     address: String(row.address || ''),
+    buildingNumber: String(row.building_number || ''),
     corridor: String(row.corridor || ''),
     lga: String(row.lga || ''),
     city: String(row.city || ''),
     state: String(row.state || ''),
     country: String(row.country || 'Nigeria'),
-    latitude: Number(row.latitude),
-    longitude: Number(row.longitude),
+    latitude: row.latitude !== null && row.latitude !== undefined ? Number(row.latitude) : null,
+    longitude: row.longitude !== null && row.longitude !== undefined ? Number(row.longitude) : null,
     beaconRef: String(row.beacon_ref || ''),
     bedrooms: Number(row.bedrooms),
     bathrooms: Number(row.bathrooms),
@@ -220,6 +239,8 @@ function mapPropertyRow(row: Record<string, unknown>) {
     titleDocType: String(row.title_doc_type || ''),
     surveyPlanNo: String(row.survey_plan_no || ''),
     bureauFileNo: String(row.bureau_file_no || ''),
+    legalDocStatus: String(row.legal_doc_status || 'not_submitted'),
+    legalDocNote: String(row.legal_doc_note || ''),
     scumlCleared: Boolean(row.scuml_cleared),
     walkScore: Number(row.walk_score),
     amenities: syncedAmenities,
@@ -549,6 +570,9 @@ export function createApiRouter() {
         role: String(row.role),
         status: String(row.status),
         emailVerified: Boolean(row.email_verified),
+        avatarUrl: String(row.avatar_url || ''),
+        onboardingStep: Number(row.onboarding_step || 1),
+        onboardingCompleted: Boolean(row.onboarding_completed),
         createdAt: String(row.created_at),
       },
     });
@@ -665,27 +689,76 @@ export function createApiRouter() {
 
   router.patch('/auth/account-type', requireAuth, (req: AuthedRequest, res) => {
     const schema = z.object({
-      role: z.enum(['estate_agent', 'developer']),
+      role: z.enum(['seeker', 'owner', 'estate_agent', 'developer']),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Choose Estate Agent or Developer.' });
-      return;
-    }
-    if (req.user!.role !== 'owner' && req.user!.role !== 'vendor') {
-      res.status(403).json({ error: 'Only Owner accounts can switch directly to Estate Agent or Developer.' });
+      res.status(400).json({ error: 'Select a valid account type.' });
       return;
     }
     const nextRole = parsed.data.role;
+    const existingVendor = getVendorByUserId(req.user!.id);
+    if (
+      existingVendor &&
+      (Boolean(existingVendor.company_locked) || isVerifiedStatus(existingVendor.verification_status)) &&
+      (nextRole === 'seeker' || nextRole === 'owner')
+    ) {
+      res.status(403).json({
+        error: 'Verified company accounts cannot switch back to Property Seeker or Owner directly. Contact Support for assistance.',
+      });
+      return;
+    }
+
     db.prepare('UPDATE users SET role = ? WHERE id = ?').run(nextRole, req.user!.id);
-    db.prepare('UPDATE vendor_profiles SET entity_type = ? WHERE user_id = ?').run(nextRole, req.user!.id);
+
+    if (nextRole !== 'seeker') {
+      if (existingVendor) {
+        db.prepare('UPDATE vendor_profiles SET entity_type = ? WHERE user_id = ?').run(nextRole, req.user!.id);
+      } else {
+        const now = new Date().toISOString();
+        const suffix = nextRole === 'estate_agent' ? ' Realty' : nextRole === 'developer' ? ' Developments' : ' Properties';
+        const bizName = `${req.user!.firstName} ${req.user!.lastName}${suffix}`.trim();
+        const slug = `${sanitizeSlug(bizName) || req.user!.id}-${crypto.randomBytes(2).toString('hex')}`;
+        const vendorId = `vnd_${crypto.randomUUID().slice(0, 10)}`;
+        const repRole = nextRole === 'estate_agent' ? 'Estate Agent / Principal Broker' : nextRole === 'developer' ? 'Property Developer' : 'Property Owner';
+        db.prepare(
+          `INSERT INTO vendor_profiles (
+            id, user_id, entity_type, business_name, slug, representative_name, representative_role,
+            business_email, business_phone, address, city, state, country, bio,
+            verification_status, verification_provider, identity_status, company_locked,
+            website_status, website_url, onboarding_step, onboarding_completed, member_since, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', 'Nigeria', ?, 'not_started', 'manual_review', 'not_started', 0, 'not_requested', '', 2, 0, ?, ?)`
+        ).run(
+          vendorId,
+          req.user!.id,
+          nextRole,
+          bizName,
+          slug,
+          `${req.user!.firstName} ${req.user!.lastName}`.trim(),
+          repRole,
+          req.user!.email,
+          req.user!.phone,
+          `${bizName} — Registered on TREMP.`,
+          String(new Date().getFullYear()),
+          now
+        );
+      }
+    }
+
+    const labelMap: Record<string, string> = {
+      seeker: 'Property Seeker',
+      owner: 'Owner',
+      estate_agent: 'Estate Agent',
+      developer: 'Developer',
+    };
     createNotification(
       req.user!.id,
       'Account Type Updated',
-      `Your account is now set to ${nextRole === 'estate_agent' ? 'Estate Agent' : 'Developer'}. You can now apply for company verification.`,
-      '/vendor/verification'
+      `Your account is now set to ${labelMap[nextRole]}. Your saved data and history have been preserved.`,
+      nextRole === 'seeker' ? '/seeker' : '/vendor'
     );
-    res.json({ updated: true, role: nextRole });
+    const updatedVendor = getVendorByUserId(req.user!.id);
+    res.json({ updated: true, role: nextRole, vendorProfile: updatedVendor ? mapVendorRow(updatedVendor) : null });
   });
 
   // Admin status & first-run claim / passcode authentication
@@ -826,19 +899,35 @@ export function createApiRouter() {
 
   router.patch('/auth/profile', requireAuth, (req: AuthedRequest, res) => {
     const schema = z.object({
-      firstName: z.string().trim().min(2).max(60),
-      lastName: z.string().trim().min(2).max(60),
-      phone: z.string().trim().min(7).max(24),
+      firstName: z.string().trim().min(2).max(60).optional(),
+      lastName: z.string().trim().min(1).max(60).optional(),
+      phone: z.string().trim().min(7).max(24).optional(),
+      avatarUrl: z.string().max(1_500_000).optional(),
+      onboardingStep: z.number().int().min(1).max(7).optional(),
+      onboardingCompleted: z.boolean().optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Valid name and phone number required.' });
+      res.status(400).json({ error: 'Valid profile details required.' });
       return;
     }
-    db.prepare('UPDATE users SET first_name = ?, last_name = ?, phone = ? WHERE id = ?').run(
-      parsed.data.firstName,
-      parsed.data.lastName,
-      parsed.data.phone,
+    const d = parsed.data;
+    db.prepare(
+      `UPDATE users SET
+        first_name = COALESCE(?, first_name),
+        last_name = COALESCE(?, last_name),
+        phone = COALESCE(?, phone),
+        avatar_url = COALESCE(?, avatar_url),
+        onboarding_step = COALESCE(?, onboarding_step),
+        onboarding_completed = COALESCE(?, onboarding_completed)
+       WHERE id = ?`
+    ).run(
+      d.firstName ?? null,
+      d.lastName ?? null,
+      d.phone ?? null,
+      d.avatarUrl ?? null,
+      d.onboardingStep ?? null,
+      d.onboardingCompleted !== undefined ? (d.onboardingCompleted ? 1 : 0) : null,
       req.user!.id
     );
     const updatedRow = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user!.id) as Record<string, unknown>;
@@ -853,6 +942,9 @@ export function createApiRouter() {
         role: String(updatedRow.role),
         status: String(updatedRow.status),
         emailVerified: Boolean(updatedRow.email_verified),
+        avatarUrl: String(updatedRow.avatar_url || ''),
+        onboardingStep: Number(updatedRow.onboarding_step || 1),
+        onboardingCompleted: Boolean(updatedRow.onboarding_completed),
         createdAt: String(updatedRow.created_at),
       },
     });
@@ -1511,14 +1603,15 @@ export function createApiRouter() {
     priceUnit: z.string().trim().max(40).default('Outright'),
     shortletDetails: shortletDetailsSchema.nullable().optional(),
     address: z.string().trim().max(240).default(''),
+    buildingNumber: z.string().trim().max(80).default(''),
     corridor: z.string().trim().max(120).default(''),
     lga: z.string().trim().max(80).default(''),
     city: z.string().trim().max(80).default('Lagos'),
     state: z.string().trim().max(80).default('Lagos'),
     country: z.string().trim().max(80).default('Nigeria'),
-    latitude: z.number().default(6.4474),
-    longitude: z.number().default(3.4731),
-    beaconRef: z.string().trim().max(80).default(''),
+    latitude: z.number().nullable().optional(),
+    longitude: z.number().nullable().optional(),
+    beaconRef: z.string().trim().max(80).optional(),
     bedrooms: z.number().int().min(0).max(100).default(0),
     bathrooms: z.number().int().min(0).max(100).default(0),
     areaSqm: z.number().int().min(0).max(5000000).default(0),
@@ -1605,12 +1698,12 @@ export function createApiRouter() {
     db.prepare(
       `INSERT INTO properties (
         id, ref_code, vendor_id, title, slug, purpose, category, subcategory, description,
-        price_ngn, price_usd, price_unit, shortlet_details_json, address, corridor, lga, city, state, country,
+        price_ngn, price_usd, price_unit, shortlet_details_json, address, building_number, corridor, lga, city, state, country,
         latitude, longitude, beacon_ref, bedrooms, bathrooms, area_sqm, garage_bays, year_built,
-        smart_iot, title_doc_type, survey_plan_no, bureau_file_no, scuml_cleared, escrow_locked,
+        smart_iot, title_doc_type, survey_plan_no, bureau_file_no, legal_doc_status, legal_doc_note, scuml_cleared, escrow_locked,
         walk_score, amenities_json, features_json, images_json, video_url, health_score, status,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 84, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_submitted', '', 1, 0, 84, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       refCode,
@@ -1625,14 +1718,15 @@ export function createApiRouter() {
       data.priceUnit,
       shortletDetailsJson,
       data.address,
+      data.buildingNumber || '',
       data.corridor || data.city,
       data.lga,
       data.city,
       data.state,
       data.country || 'Nigeria',
-      data.latitude,
-      data.longitude,
-      data.beaconRef,
+      data.latitude ?? null,
+      data.longitude ?? null,
+      data.beaconRef || '',
       data.bedrooms,
       data.bathrooms,
       data.areaSqm,
@@ -1728,6 +1822,7 @@ export function createApiRouter() {
         price_unit = COALESCE(?, price_unit),
         shortlet_details_json = ?,
         address = COALESCE(?, address),
+        building_number = COALESCE(?, building_number),
         corridor = COALESCE(?, corridor),
         lga = COALESCE(?, lga),
         city = COALESCE(?, city),
@@ -1762,6 +1857,7 @@ export function createApiRouter() {
       d.priceUnit ?? null,
       shortletDetailsJson,
       d.address ?? null,
+      d.buildingNumber ?? null,
       d.corridor ?? null,
       d.lga ?? null,
       d.city ?? null,
@@ -1790,6 +1886,233 @@ export function createApiRouter() {
 
     const updated = db.prepare('SELECT * FROM properties WHERE id = ?').get(req.params.id) as Record<string, unknown>;
     res.json({ property: mapPropertyRow(updated) });
+  });
+
+  // Private property legal title documents (separate from public images & Verified Agent KYC)
+  router.get('/vendor/properties/:id/legal-docs', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
+    const vendor = getVendorByUserId(req.user!.id);
+    if (!vendor) {
+      res.status(404).json({ error: 'Vendor profile not found.' });
+      return;
+    }
+    const prop = db
+      .prepare('SELECT id, vendor_id, legal_doc_status, legal_doc_note FROM properties WHERE id = ?')
+      .get(req.params.id) as Record<string, unknown> | undefined;
+    if (!prop || String(prop.vendor_id) !== String(vendor.id)) {
+      res.status(404).json({ error: 'Property not found in your account.' });
+      return;
+    }
+    const docs = db
+      .prepare('SELECT * FROM property_legal_documents WHERE property_id = ? AND vendor_id = ? ORDER BY created_at DESC')
+      .all(String(prop.id), String(vendor.id)) as Record<string, unknown>[];
+    res.json({
+      legalDocStatus: String(prop.legal_doc_status || 'not_submitted'),
+      legalDocNote: String(prop.legal_doc_note || ''),
+      documents: docs.map((d) => ({
+        id: String(d.id),
+        propertyId: String(d.property_id),
+        vendorId: String(d.vendor_id),
+        docType: String(d.doc_type),
+        docLabel: String(d.doc_label),
+        fileName: String(d.file_name),
+        mimeType: String(d.mime_type),
+        fileSize: Number(d.file_size || 0),
+        fileUrl: `/api/vendor/properties/${String(d.property_id)}/legal-docs/${String(d.id)}/file`,
+        status: String(d.status || 'documents_uploaded'),
+        reviewerNote: String(d.reviewer_note || ''),
+        createdAt: String(d.created_at),
+      })),
+    });
+  });
+
+  router.post('/vendor/properties/:id/legal-docs', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
+    const vendor = getVendorByUserId(req.user!.id);
+    if (!vendor) {
+      res.status(404).json({ error: 'Vendor profile not found.' });
+      return;
+    }
+    const prop = db
+      .prepare('SELECT id, vendor_id, legal_doc_status FROM properties WHERE id = ?')
+      .get(req.params.id) as Record<string, unknown> | undefined;
+    if (!prop || String(prop.vendor_id) !== String(vendor.id)) {
+      res.status(404).json({ error: 'Property not found in your account.' });
+      return;
+    }
+
+    const schema = z.object({
+      docType: z.string().trim().min(2),
+      fileName: z.string().trim().min(1).max(160),
+      mimeType: z.string().trim(),
+      fileSize: z.number().nonnegative().optional(),
+      dataBase64: z.string().min(10).max(12_000_000),
+      replaceId: z.string().trim().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Please provide a valid PDF, JPG, or PNG document.' });
+      return;
+    }
+
+    const d = parsed.data;
+    const normalizedMime = d.mimeType === 'image/jpg' ? 'image/jpeg' : d.mimeType;
+    if (!(ALLOWED_LEGAL_DOC_MIME_TYPES as readonly string[]).includes(normalizedMime)) {
+      res.status(400).json({ error: 'Only PDF, JPG, and PNG legal documents are accepted.' });
+      return;
+    }
+    if (!LEGAL_TITLE_DOC_CATEGORIES.some((c) => c.value === d.docType)) {
+      res.status(400).json({ error: 'Select a valid legal title document category.' });
+      return;
+    }
+
+    const cleanBase64 = d.dataBase64.replace(/^data:[^;]+;base64,/, '');
+    const buffer = Buffer.from(cleanBase64, 'base64');
+    if (buffer.length > MAX_LEGAL_DOC_SIZE_BYTES) {
+      res.status(400).json({ error: 'File size exceeds the 8MB limit.' });
+      return;
+    }
+
+    const extMap: Record<string, string> = {
+      'application/pdf': '.pdf',
+      'image/png': '.png',
+      'image/jpeg': '.jpg',
+    };
+    const docId = `ldoc_${crypto.randomUUID().slice(0, 10)}`;
+    const storedName = `${docId}-${Date.now()}${extMap[normalizedMime] || '.pdf'}`;
+    const targetPath = safeUploadPath(PRIVATE_LEGAL_DOCS_DIR, storedName);
+    if (!targetPath) {
+      res.status(400).json({ error: 'Invalid document storage path.' });
+      return;
+    }
+    fs.writeFileSync(targetPath, buffer);
+
+    if (d.replaceId) {
+      const prev = db
+        .prepare('SELECT id, stored_name FROM property_legal_documents WHERE id = ? AND property_id = ? AND vendor_id = ?')
+        .get(d.replaceId, String(prop.id), String(vendor.id)) as { id: string; stored_name: string } | undefined;
+      if (prev) {
+        const oldPath = safeUploadPath(PRIVATE_LEGAL_DOCS_DIR, prev.stored_name);
+        if (oldPath && fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+        db.prepare('DELETE FROM property_legal_documents WHERE id = ?').run(prev.id);
+      }
+    }
+
+    const now = new Date().toISOString();
+    const docLabel = getLegalTitleCategoryLabel(d.docType);
+    db.prepare(
+      `INSERT INTO property_legal_documents (
+        id, property_id, vendor_id, user_id, doc_type, doc_label, file_name, stored_name, mime_type, file_size, status, reviewer_note, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'documents_uploaded', '', ?)`
+    ).run(docId, String(prop.id), String(vendor.id), req.user!.id, d.docType, docLabel, path.basename(d.fileName), storedName, normalizedMime, buffer.length, now);
+
+    const currentStatus = String(prop.legal_doc_status || 'not_submitted');
+    const nextStatus = currentStatus === 'under_review' || currentStatus === 'awaiting_review' ? currentStatus : 'documents_uploaded';
+    db.prepare('UPDATE properties SET legal_doc_status = ?, updated_at = ? WHERE id = ?').run(nextStatus, now, String(prop.id));
+
+    res.status(201).json({
+      uploaded: true,
+      legalDocStatus: nextStatus,
+      document: {
+        id: docId,
+        propertyId: String(prop.id),
+        vendorId: String(vendor.id),
+        docType: d.docType,
+        docLabel,
+        fileName: path.basename(d.fileName),
+        mimeType: normalizedMime,
+        fileSize: buffer.length,
+        fileUrl: `/api/vendor/properties/${String(prop.id)}/legal-docs/${docId}/file`,
+        status: 'documents_uploaded',
+        reviewerNote: '',
+        createdAt: now,
+      },
+    });
+  });
+
+  router.post('/vendor/properties/:id/legal-docs/submit', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
+    const vendor = getVendorByUserId(req.user!.id);
+    if (!vendor) {
+      res.status(404).json({ error: 'Vendor profile not found.' });
+      return;
+    }
+    const prop = db
+      .prepare('SELECT id, vendor_id FROM properties WHERE id = ?')
+      .get(req.params.id) as { id: string; vendor_id: string } | undefined;
+    if (!prop || String(prop.vendor_id) !== String(vendor.id)) {
+      res.status(404).json({ error: 'Property not found in your account.' });
+      return;
+    }
+    const countRow = db
+      .prepare('SELECT COUNT(*) as c FROM property_legal_documents WHERE property_id = ? AND vendor_id = ?')
+      .get(prop.id, String(vendor.id)) as { c: number };
+    if (countRow.c === 0) {
+      res.status(400).json({ error: 'Upload at least one legal title document before submitting for review.' });
+      return;
+    }
+    db.prepare("UPDATE property_legal_documents SET status = 'awaiting_review' WHERE property_id = ? AND vendor_id = ?").run(prop.id, String(vendor.id));
+    db.prepare("UPDATE properties SET legal_doc_status = 'awaiting_review', updated_at = ? WHERE id = ?").run(new Date().toISOString(), prop.id);
+    res.json({ submitted: true, legalDocStatus: 'awaiting_review' });
+  });
+
+  router.get('/vendor/properties/:id/legal-docs/:docId/file', requireAuth, (req: AuthedRequest, res) => {
+    const doc = db
+      .prepare(
+        `SELECT d.*, v.user_id as owner_user_id
+         FROM property_legal_documents d
+         JOIN vendor_profiles v ON v.id = d.vendor_id
+         WHERE d.id = ? AND d.property_id = ?`
+      )
+      .get(req.params.docId, req.params.id) as Record<string, unknown> | undefined;
+    if (!doc) {
+      res.status(404).json({ error: 'Document not found.' });
+      return;
+    }
+    const isOwner = String(doc.owner_user_id) === req.user!.id;
+    const isAdmin = req.user!.role === 'admin';
+    if (!isOwner && !isAdmin) {
+      res.status(403).json({ error: 'You do not have permission to view this private document.' });
+      return;
+    }
+    const filePath = safeUploadPath(PRIVATE_LEGAL_DOCS_DIR, String(doc.stored_name));
+    if (!filePath || !fs.existsSync(filePath)) {
+      res.status(404).json({ error: 'Document file unavailable.' });
+      return;
+    }
+    res.setHeader('Content-Type', String(doc.mime_type || 'application/octet-stream'));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', `inline; filename="${path.basename(String(doc.file_name))}"`);
+    fs.createReadStream(filePath).pipe(res);
+  });
+
+  router.delete('/vendor/properties/:id/legal-docs/:docId', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
+    const vendor = getVendorByUserId(req.user!.id);
+    if (!vendor) {
+      res.status(404).json({ error: 'Vendor profile not found.' });
+      return;
+    }
+    const prop = db
+      .prepare('SELECT id, vendor_id FROM properties WHERE id = ?')
+      .get(req.params.id) as { id: string; vendor_id: string } | undefined;
+    if (!prop || String(prop.vendor_id) !== String(vendor.id)) {
+      res.status(404).json({ error: 'Property not found in your account.' });
+      return;
+    }
+    const doc = db
+      .prepare('SELECT id, stored_name FROM property_legal_documents WHERE id = ? AND property_id = ? AND vendor_id = ?')
+      .get(req.params.docId, prop.id, String(vendor.id)) as { id: string; stored_name: string } | undefined;
+    if (!doc) {
+      res.status(404).json({ error: 'Document not found.' });
+      return;
+    }
+    const filePath = safeUploadPath(PRIVATE_LEGAL_DOCS_DIR, doc.stored_name);
+    if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    db.prepare('DELETE FROM property_legal_documents WHERE id = ?').run(doc.id);
+    const remaining = db
+      .prepare('SELECT COUNT(*) as c FROM property_legal_documents WHERE property_id = ? AND vendor_id = ?')
+      .get(prop.id, String(vendor.id)) as { c: number };
+    if (remaining.c === 0) {
+      db.prepare("UPDATE properties SET legal_doc_status = 'not_submitted', updated_at = ? WHERE id = ?").run(new Date().toISOString(), prop.id);
+    }
+    res.json({ deleted: true, remainingCount: remaining.c });
   });
 
   router.post('/vendor/properties/bulk', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
@@ -3387,7 +3710,82 @@ export function createApiRouter() {
          ORDER BY p.status = 'pending_review' DESC, p.updated_at DESC`
       )
       .all() as Record<string, unknown>[];
-    res.json({ listings: rows.map(mapPropertyRow) });
+    const allLegalDocs = db
+      .prepare('SELECT * FROM property_legal_documents ORDER BY created_at DESC')
+      .all() as Record<string, unknown>[];
+
+    res.json({
+      listings: rows.map((row) => ({
+        ...mapPropertyRow(row),
+        legalDocuments: allLegalDocs
+          .filter((d) => String(d.property_id) === String(row.id))
+          .map((d) => ({
+            id: String(d.id),
+            propertyId: String(d.property_id),
+            vendorId: String(d.vendor_id),
+            docType: String(d.doc_type),
+            docLabel: String(d.doc_label),
+            fileName: String(d.file_name),
+            mimeType: String(d.mime_type),
+            fileSize: Number(d.file_size || 0),
+            fileUrl: `/api/vendor/properties/${String(d.property_id)}/legal-docs/${String(d.id)}/file`,
+            status: String(d.status || 'documents_uploaded'),
+            reviewerNote: String(d.reviewer_note || ''),
+            createdAt: String(d.created_at),
+          })),
+      })),
+    });
+  });
+
+  router.post('/admin/listings/:propertyId/legal-docs/review', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+    const schema = z.object({
+      status: z.enum([
+        'not_submitted',
+        'documents_uploaded',
+        'awaiting_review',
+        'under_review',
+        'additional_documents_required',
+        'approved',
+        'rejected',
+      ]),
+      note: z.string().trim().max(500).default(''),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid legal documentation status.' });
+      return;
+    }
+    const prop = db
+      .prepare(
+        `SELECT p.id, p.title, p.vendor_id, v.user_id
+         FROM properties p JOIN vendor_profiles v ON v.id = p.vendor_id
+         WHERE p.id = ?`
+      )
+      .get(req.params.propertyId) as { id: string; title: string; vendor_id: string; user_id: string } | undefined;
+    if (!prop) {
+      res.status(404).json({ error: 'Property not found.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    db.prepare('UPDATE property_legal_documents SET status = ?, reviewer_note = ? WHERE property_id = ?').run(
+      parsed.data.status,
+      parsed.data.note,
+      prop.id
+    );
+    db.prepare('UPDATE properties SET legal_doc_status = ?, legal_doc_note = ?, updated_at = ? WHERE id = ?').run(
+      parsed.data.status,
+      parsed.data.note,
+      now,
+      prop.id
+    );
+    createNotification(
+      prop.user_id,
+      'Property Legal Docs Updated',
+      `Legal documentation for "${prop.title}" is now marked "${parsed.data.status.replace(/_/g, ' ')}".${parsed.data.note ? ` Note: ${parsed.data.note}` : ''}`,
+      `/vendor/properties/${prop.id}/edit`
+    );
+    writeAuditLog(req.user!.id, 'admin', 'LEGAL_DOC_REVIEW', 'property', prop.id, `${parsed.data.status}${parsed.data.note ? `: ${parsed.data.note}` : ''}`);
+    res.json({ updated: true, legalDocStatus: parsed.data.status });
   });
 
   router.post('/admin/listings/:propertyId/moderate', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {

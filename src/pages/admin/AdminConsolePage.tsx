@@ -11,18 +11,22 @@ import {
   Globe,
   HelpCircle,
   LifeBuoy,
+  Lock,
   LogOut,
   ShieldCheck,
   Sparkles,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type {
   AuditLogEntry,
+  LegalDocStatus,
   PaymentOrder,
   PaymentOrderStatus,
   PlanCode,
+  PropertyLegalDocument,
   PropertyListing,
   SupportEnquiry,
   UserAccount,
@@ -30,8 +34,13 @@ import type {
 } from '../../shared/types';
 import { formatCurrencyNgn, PLAN_ORDER, SUBSCRIPTION_PLANS } from '../../shared/commercial';
 import { getIdentityStatusLabel, getVerificationMeta } from '../../shared/verification';
+import { getLegalDocStatusMeta } from '../../shared/legalDocs';
 import { TremLogo } from '../../components/TremLogo';
 import { PriceDisplay } from '../../components/PriceDisplay';
+
+interface AdminListingRow extends PropertyListing {
+  legalDocuments?: PropertyLegalDocument[];
+}
 
 interface AdminVendorRow {
   id: string;
@@ -78,13 +87,15 @@ export function AdminConsolePage() {
     openSupportCount: 0,
   });
   const [vendors, setVendors] = useState<AdminVendorRow[]>([]);
-  const [listings, setListings] = useState<PropertyListing[]>([]);
+  const [listings, setListings] = useState<AdminListingRow[]>([]);
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [orders, setOrders] = useState<Array<PaymentOrder & { business_name?: string }>>([]);
   const [supportTickets, setSupportTickets] = useState<SupportEnquiry[]>([]);
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
 
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  const [legalDocNotes, setLegalDocNotes] = useState<Record<string, string>>({});
+  const [previewLegalDoc, setPreviewLegalDoc] = useState<{ title: string; fileName: string; mimeType: string; url: string } | null>(null);
   const [websiteStatuses, setWebsiteStatuses] = useState<Record<string, WebsiteProvisionStatus>>({});
   const [websiteUrls, setWebsiteUrls] = useState<Record<string, string>>({});
   const [overrideNames, setOverrideNames] = useState<Record<string, string>>({});
@@ -107,7 +118,7 @@ export function AdminConsolePage() {
     Promise.all([
       apiFetch<{ metrics: typeof metrics }>('/api/admin/overview'),
       apiFetch<{ vendors: AdminVendorRow[] }>('/api/admin/vendors'),
-      apiFetch<{ listings: PropertyListing[] }>('/api/admin/listings'),
+      apiFetch<{ listings: AdminListingRow[] }>('/api/admin/listings'),
       apiFetch<{ users: UserAccount[] }>('/api/admin/users'),
       apiFetch<{ orders: Array<PaymentOrder & { business_name?: string }> }>('/api/admin/commercial'),
       apiFetch<{ enquiries: SupportEnquiry[] }>('/api/admin/support'),
@@ -228,6 +239,17 @@ export function AdminConsolePage() {
         body: JSON.stringify({ status }),
       });
     }, `Listing updated to ${status}.`);
+
+  const handleReviewLegalDocs = (propertyId: string, status: LegalDocStatus) =>
+    runAction(async () => {
+      await apiFetch(`/api/admin/listings/${propertyId}/legal-docs/review`, {
+        method: 'POST',
+        body: JSON.stringify({
+          status,
+          note: legalDocNotes[propertyId]?.trim() || '',
+        }),
+      });
+    }, `Property legal documentation marked "${getLegalDocStatusMeta(status).label}".`);
 
   const handleToggleBoost = (propertyId: string, active: boolean) =>
     runAction(async () => {
@@ -618,37 +640,143 @@ export function AdminConsolePage() {
 
         {tab === 'listings' && (
           <div className="bg-white rounded-lg border border-[#DCE3F0] divide-y divide-[#DCE3F0]">
-            {listings.map((p) => (
-              <div key={p.id} className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="font-mono font-bold text-[#1B3688]">{p.refCode}</span>
-                    <span className="px-2 py-0.5 rounded bg-[#EEF2FA] font-bold uppercase text-[10px]">{p.status}</span>
-                    {p.isPromoted && <span className="px-2 py-0.5 rounded bg-[#E8C547] text-[#0B1B48] font-bold uppercase text-[10px]">Boosted</span>}
-                    <span className="text-[#5A6782]">by {p.vendorName}</span>
+            {listings.length === 0 ? (
+              <div className="p-8 text-center text-xs text-[#5A6782]">No property listings submitted yet.</div>
+            ) : (
+              listings.map((p) => {
+                const legalMeta = getLegalDocStatusMeta(p.legalDocStatus);
+                const docs = p.legalDocuments || [];
+                return (
+                  <div key={p.id} className="p-5 space-y-4">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-mono font-bold text-[#1B3688]">{p.refCode}</span>
+                          <span className="px-2 py-0.5 rounded bg-[#EEF2FA] font-bold uppercase text-[10px]">{p.status}</span>
+                          <span className={`px-2 py-0.5 rounded font-bold uppercase text-[10px] ${legalMeta.badgeClass}`}>
+                            Title Docs: {legalMeta.label}
+                          </span>
+                          {p.isPromoted && <span className="px-2 py-0.5 rounded bg-[#E8C547] text-[#0B1B48] font-bold uppercase text-[10px]">Boosted</span>}
+                          <span className="text-[#5A6782]">by {p.vendorName}</span>
+                        </div>
+                        <div className="font-display font-bold text-base mt-1">{p.title}</div>
+                        <div className="text-xs text-[#5A6782] flex flex-wrap items-center gap-1.5 mt-0.5">
+                          <PriceDisplay amountNgn={p.priceNgn} inlineUsd className="font-semibold text-[#0B1B48]" usdClassName="text-[#5A6782]" />
+                          <span>· {[p.buildingNumber, p.city, p.state, p.country].filter(Boolean).join(', ')}</span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button type="button" onClick={() => handleToggleBoost(p.id, !p.isPromoted)} className="inline-flex items-center gap-1 px-3 py-2 rounded-md bg-[#FEF9C3] text-[#0B1B48] text-xs font-bold">
+                          <Sparkles className="w-3.5 h-3.5" /> {p.isPromoted ? 'Remove Boost' : 'Boost'}
+                        </button>
+                        <button type="button" onClick={() => handleModerateListing(p.id, 'published')} className="px-3.5 py-2 rounded-md bg-[#16A34A] text-white text-xs font-bold">
+                          Approve Listing
+                        </button>
+                        <button type="button" onClick={() => handleModerateListing(p.id, 'rejected')} className="px-3.5 py-2 rounded-md bg-amber-500 text-white text-xs font-bold">
+                          Reject
+                        </button>
+                        <button type="button" onClick={() => handleModerateListing(p.id, 'suspended')} className="px-3.5 py-2 rounded-md bg-red-600 text-white text-xs font-bold">
+                          Suspend
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Separate Property Legal Documentation Review Panel */}
+                    <div className="p-3.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-bold text-[#0B1B48]">
+                          <Lock className="w-3.5 h-3.5 text-[#1B3688]" />
+                          <span>Private Property Legal Documentation ({docs.length} file{docs.length === 1 ? '' : 's'})</span>
+                        </div>
+                        <span className="text-[11px] text-[#5A6782]">
+                          Independent from Verified Agent company verification
+                        </span>
+                      </div>
+
+                      {docs.length === 0 ? (
+                        <div className="text-[11px] text-[#5A6782]">No legal title documents uploaded for this property.</div>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {docs.map((doc) => (
+                            <button
+                              key={doc.id}
+                              type="button"
+                              onClick={() =>
+                                setPreviewLegalDoc({
+                                  title: doc.docLabel,
+                                  fileName: doc.fileName,
+                                  mimeType: doc.mimeType,
+                                  url: doc.fileUrl || `/api/vendor/properties/${p.id}/legal-docs/${doc.id}/file`,
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-[#DCE3F0] hover:bg-[#EEF2FA] text-[11px] font-bold text-[#1B3688]"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>{doc.docLabel}</span>
+                              <span className="text-[10px] font-normal text-[#5A6782]">({doc.fileName})</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {p.legalDocNote && (
+                        <div className="text-[11px] text-[#334155]">
+                          <strong>Current Reviewer Note:</strong> {p.legalDocNote}
+                        </div>
+                      )}
+
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={legalDocNotes[p.id] ?? ''}
+                          onChange={(e) => setLegalDocNotes((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                          placeholder="Legal document reviewer note (optional)"
+                          className="flex-1 px-3 py-1.5 rounded-md bg-white border border-[#DCE3F0] text-xs"
+                        />
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleReviewLegalDocs(p.id, 'awaiting_review')}
+                            className="px-2.5 py-1.5 rounded-md bg-[#FEF9C3] text-[#854D0E] text-[11px] font-bold"
+                          >
+                            Awaiting Review
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleReviewLegalDocs(p.id, 'under_review')}
+                            className="px-2.5 py-1.5 rounded-md bg-[#EEF2FA] text-[#1B3688] text-[11px] font-bold"
+                          >
+                            Under Review
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleReviewLegalDocs(p.id, 'additional_documents_required')}
+                            className="px-2.5 py-1.5 rounded-md bg-amber-100 text-amber-800 text-[11px] font-bold"
+                          >
+                            Request More Docs
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleReviewLegalDocs(p.id, 'approved')}
+                            className="px-2.5 py-1.5 rounded-md bg-[#16A34A] text-white text-[11px] font-bold"
+                          >
+                            Approve Docs
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleReviewLegalDocs(p.id, 'rejected')}
+                            className="px-2.5 py-1.5 rounded-md bg-red-600 text-white text-[11px] font-bold"
+                          >
+                            Reject Docs
+                          </button>
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <div className="font-display font-bold text-base mt-1">{p.title}</div>
-                  <div className="text-xs text-[#5A6782] flex flex-wrap items-center gap-1.5 mt-0.5">
-                    <PriceDisplay amountNgn={p.priceNgn} inlineUsd className="font-semibold text-[#0B1B48]" usdClassName="text-[#5A6782]" />
-                    <span>· {p.city}, {p.state}{p.country ? `, ${p.country}` : ''}</span>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button type="button" onClick={() => handleToggleBoost(p.id, !p.isPromoted)} className="inline-flex items-center gap-1 px-3 py-2 rounded-md bg-[#FEF9C3] text-[#0B1B48] text-xs font-bold">
-                    <Sparkles className="w-3.5 h-3.5" /> {p.isPromoted ? 'Remove Boost' : 'Boost'}
-                  </button>
-                  <button type="button" onClick={() => handleModerateListing(p.id, 'published')} className="px-3.5 py-2 rounded-md bg-[#16A34A] text-white text-xs font-bold">
-                    Approve
-                  </button>
-                  <button type="button" onClick={() => handleModerateListing(p.id, 'rejected')} className="px-3.5 py-2 rounded-md bg-amber-500 text-white text-xs font-bold">
-                    Reject
-                  </button>
-                  <button type="button" onClick={() => handleModerateListing(p.id, 'suspended')} className="px-3.5 py-2 rounded-md bg-red-600 text-white text-xs font-bold">
-                    Suspend
-                  </button>
-                </div>
-              </div>
-            ))}
+                );
+              })
+            )}
           </div>
         )}
 
@@ -788,6 +916,47 @@ export function AdminConsolePage() {
           </div>
         )}
       </main>
+
+      {previewLegalDoc && (
+        <div
+          className="fixed inset-0 z-50 bg-[#071336]/75 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${previewLegalDoc.title}`}
+        >
+          <div className="bg-white rounded-lg border border-[#DCE3F0] w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#DCE3F0] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-bold uppercase text-[#1B3688]">{previewLegalDoc.title} · Admin Private Review</div>
+                <div className="text-sm font-bold text-[#0B1B48] truncate">{previewLegalDoc.fileName}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewLegalDoc(null)}
+                className="p-1.5 rounded-md hover:bg-[#F4F6FA] text-[#5A6782]"
+                aria-label="Close document preview"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto bg-[#F4F6FA] p-4 flex items-center justify-center min-h-[320px]">
+              {previewLegalDoc.mimeType === 'application/pdf' || previewLegalDoc.url.startsWith('data:application/pdf') ? (
+                <iframe
+                  src={previewLegalDoc.url}
+                  title={previewLegalDoc.fileName}
+                  className="w-full h-[65vh] rounded border border-[#DCE3F0] bg-white"
+                />
+              ) : (
+                <img
+                  src={previewLegalDoc.url}
+                  alt={previewLegalDoc.fileName}
+                  className="max-w-full max-h-[65vh] object-contain rounded border border-[#DCE3F0] bg-white"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

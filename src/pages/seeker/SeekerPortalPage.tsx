@@ -14,7 +14,7 @@ import {
   User,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { getAccountTypeLabel, type EnquiryRecord, type PropertyListing } from '../../shared/types';
+import { getAccountTypeLabel, type EnquiryRecord, type PropertyListing, type PublicAccountRole } from '../../shared/types';
 import { getVerificationMeta } from '../../shared/verification';
 import { SUBSCRIPTION_PLANS } from '../../shared/commercial';
 import { PropertyCard } from '../../components/PropertyCard';
@@ -139,15 +139,13 @@ export function SeekerPortalPage({ initialTab = 'overview' }: { initialTab?: Acc
     }
   };
 
-  const handleUpgrade = async (targetRole: 'estate_agent' | 'developer') => {
+  const handleUpgrade = async (targetRole: PublicAccountRole) => {
     setUpgradingRole(true);
     setRoleMsg('');
     setRoleErr('');
     try {
       await upgradeAccountType(targetRole);
-      setRoleMsg(
-        `Account updated to ${targetRole === 'estate_agent' ? 'Estate Agent' : 'Developer'}. You can now apply for company verification.`
-      );
+      setRoleMsg(`Account type updated to ${getAccountTypeLabel(targetRole)}. Your existing data has been preserved.`);
     } catch (err) {
       setRoleErr(err instanceof Error ? err.message : 'Could not update account type.');
     } finally {
@@ -164,7 +162,8 @@ export function SeekerPortalPage({ initialTab = 'overview' }: { initialTab?: Acc
   }
 
   const verifMeta = vendorProfile ? getVerificationMeta(vendorProfile.verificationStatus) : null;
-  const isOwnerRole = user.role === 'owner' || user.role === 'vendor';
+  const currentNormalizedRole =
+    user.role === 'vendor' ? 'owner' : user.role === 'agency' ? 'estate_agent' : user.role;
 
   return (
     <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8 space-y-6">
@@ -495,28 +494,31 @@ export function SeekerPortalPage({ initialTab = 'overview' }: { initialTab?: Acc
                 )}
               </div>
 
-              {isOwnerRole && (
+              {user.role !== 'admin' && (
                 <div className="pt-3 border-t border-[#DCE3F0] space-y-3">
                   <p className="text-xs text-[#5A6782]">
-                    Want to apply for the Verified Agent badge? Switch your account type to <strong>Estate Agent</strong> or <strong>Developer</strong>.
+                    Manage your account type below. All saved properties, enquiries, and listings remain preserved when you switch.
+                    Company verification eligibility applies to <strong>Estate Agent</strong> and <strong>Developer</strong> accounts.
                   </p>
+                  {vendorProfile?.companyLocked && (
+                    <div className="p-2.5 rounded-md bg-[#FEF9C3] border border-[#E8C547] text-[11px] font-semibold text-[#854D0E]">
+                      Your verified company profile is locked. Contact Help &amp; Support to request changes that affect company verification.
+                    </div>
+                  )}
                   <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={upgradingRole}
-                      onClick={() => handleUpgrade('estate_agent')}
-                      className="px-4 py-2 rounded-md bg-[#0B1B48] hover:bg-[#1B3688] text-white text-xs font-bold disabled:opacity-60"
-                    >
-                      Switch to Estate Agent
-                    </button>
-                    <button
-                      type="button"
-                      disabled={upgradingRole}
-                      onClick={() => handleUpgrade('developer')}
-                      className="px-4 py-2 rounded-md bg-[#EEF2FA] hover:bg-[#DCE3F0] text-[#0B1B48] text-xs font-bold disabled:opacity-60"
-                    >
-                      Switch to Developer
-                    </button>
+                    {(['seeker', 'owner', 'estate_agent', 'developer'] as PublicAccountRole[])
+                      .filter((r) => r !== currentNormalizedRole)
+                      .map((targetRole) => (
+                        <button
+                          key={targetRole}
+                          type="button"
+                          disabled={upgradingRole || Boolean(vendorProfile?.companyLocked && (targetRole === 'seeker' || targetRole === 'owner'))}
+                          onClick={() => handleUpgrade(targetRole)}
+                          className="px-3.5 py-2 rounded-md bg-[#EEF2FA] hover:bg-[#0B1B48] hover:text-white text-[#0B1B48] text-xs font-bold transition-colors disabled:opacity-50"
+                        >
+                          Switch to {getAccountTypeLabel(targetRole)}
+                        </button>
+                      ))}
                   </div>
                   {roleErr && <p className="text-xs font-semibold text-red-600">{roleErr}</p>}
                   {roleMsg && <p className="text-xs font-semibold text-[#15803D]">{roleMsg}</p>}

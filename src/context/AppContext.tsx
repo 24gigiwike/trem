@@ -32,9 +32,16 @@ interface AppContextValue {
   canApplyCompanyVerification: boolean;
   login: (email: string, password: string, rememberMe?: boolean) => Promise<UserAccount>;
   register: (input: RegisterInput) => Promise<UserAccount>;
-  updateProfile: (patch: { firstName: string; lastName: string; phone: string }) => Promise<UserAccount>;
+  updateProfile: (patch: {
+    firstName: string;
+    lastName: string;
+    phone: string;
+    avatarUrl?: string;
+    onboardingStep?: number;
+    onboardingCompleted?: boolean;
+  }) => Promise<UserAccount>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
-  upgradeAccountType: (role: 'estate_agent' | 'developer') => Promise<void>;
+  upgradeAccountType: (role: PublicAccountRole) => Promise<void>;
   setAdminSession: (token: string, admin: UserAccount) => void;
   logoutAdmin: () => Promise<void>;
   refreshSession: () => Promise<UserAccount | null>;
@@ -188,7 +195,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateProfile = useCallback(
-    async (patch: { firstName: string; lastName: string; phone: string }): Promise<UserAccount> => {
+    async (patch: {
+      firstName: string;
+      lastName: string;
+      phone: string;
+      avatarUrl?: string;
+      onboardingStep?: number;
+      onboardingCompleted?: boolean;
+    }): Promise<UserAccount> => {
       const res = await apiFetch<{ updated: boolean; user: UserAccount }>('/api/auth/profile', {
         method: 'PATCH',
         body: JSON.stringify(patch),
@@ -210,7 +224,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const upgradeAccountType = useCallback(
-    async (role: 'estate_agent' | 'developer'): Promise<void> => {
+    async (role: PublicAccountRole): Promise<void> => {
       await apiFetch('/api/auth/account-type', {
         method: 'PATCH',
         body: JSON.stringify({ role }),

@@ -21,10 +21,16 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
 
   const handleEnlistClick = () => {
     if (!user) {
-      navigate('/auth?mode=login&role=agency&next=%2Fvendor%2Fadd');
+      navigate('/auth?next=%2Fvendor%2Fadd');
       return;
     }
-    if (user.role === 'vendor' || user.role === 'agency') {
+    if (
+      user.role === 'owner' ||
+      user.role === 'estate_agent' ||
+      user.role === 'developer' ||
+      user.role === 'vendor' ||
+      user.role === 'agency'
+    ) {
       navigate('/vendor/add');
       return;
     }
@@ -220,7 +226,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
           <div>
             <h4 className="font-display font-bold text-xs uppercase tracking-wider text-[#E8C547] mb-3">For Vendors & Agencies</h4>
             <ul className="space-y-2 text-xs text-slate-300">
-              <li><Link to="/auth?role=agency" className="hover:text-white">Enlist Property</Link></li>
+              <li><Link to="/auth" className="hover:text-white">Enlist Property</Link></li>
               <li><Link to="/pricing" className="hover:text-white">Standard & Premium Plans</Link></li>
               <li><Link to="/vendor/kyc" className="hover:text-white">Verification Requirements</Link></li>
               <li><Link to="/vendor/promote" className="hover:text-white">Promotion Packages</Link></li>

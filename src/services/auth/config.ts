@@ -32,4 +32,4 @@ export const DEMO_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours default
 export const DEMO_REMEMBER_ME_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days when "Keep me signed in" is checked
 export const DEMO_SESSION_STORAGE_KEY = 'tremp_demo_session_ref_v1';
 export const DEMO_DB_NAME = 'tremp_demo_db_v1';
-export const DEMO_DB_VERSION = 1;
+export const DEMO_DB_VERSION = 2;

@@ -1,11 +1,30 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, CheckCircle2, ImagePlus, Pencil, Plus, Save, ShieldCheck, Trash2, UploadCloud } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  FileText,
+  ImagePlus,
+  Lock,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  Trash2,
+  UploadCloud,
+  X,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type {
   FeatureCategory,
+  LegalDocStatus,
+  LegalTitleDocType,
   PropertyCategory,
   PropertyFeatureItem,
+  PropertyLegalDocument,
   PropertyPurpose,
   ShortletDetails,
 } from '../../shared/types';
@@ -16,6 +35,14 @@ import {
   normalizeFeaturesList,
   splitPropertyFeatures,
 } from '../../shared/features';
+import {
+  ALLOWED_LEGAL_DOC_MIME_TYPES,
+  LEGAL_TITLE_DOC_CATEGORIES,
+  MAX_LEGAL_DOC_SIZE_BYTES,
+  REQUIRED_LEGAL_DOC_TYPES,
+  getLegalDocStatusMeta,
+  getLegalTitleCategoryLabel,
+} from '../../shared/legalDocs';
 import { PortalShell } from '../../components/PortalShell';
 import { SafeImage } from '../../components/SafeImage';
 import { PriceDisplay } from '../../components/PriceDisplay';
@@ -77,14 +104,12 @@ export function AddPropertyWizardPage() {
   const [description, setDescription] = useState('');
 
   const [address, setAddress] = useState('');
+  const [buildingNumber, setBuildingNumber] = useState('');
   const [corridor, setCorridor] = useState('');
   const [lga, setLga] = useState('Eti-Osa');
   const [city, setCity] = useState('Lagos');
   const [state, setState] = useState('Lagos');
   const [country, setCountry] = useState('Nigeria');
-  const [latitude, setLatitude] = useState(6.4474);
-  const [longitude, setLongitude] = useState(3.4731);
-  const [beaconRef, setBeaconRef] = useState('SC/LA/2026/LK-001');
 
   const [bedrooms, setBedrooms] = useState(4);
   const [bathrooms, setBathrooms] = useState(5);
@@ -124,6 +149,26 @@ export function AddPropertyWizardPage() {
   const [images, setImages] = useState<string[]>([CURATED_GALLERY_ASSETS[0]]);
   const [videoUrl, setVideoUrl] = useState('');
 
+  // Private legal title document state (separate from public images & Verified Agent KYC)
+  interface PendingLegalDoc {
+    tempId: string;
+    docType: LegalTitleDocType;
+    fileName: string;
+    mimeType: string;
+    fileSize: number;
+    dataBase64: string;
+  }
+  const [legalDocs, setLegalDocs] = useState<PropertyLegalDocument[]>([]);
+  const [pendingLegalDocs, setPendingLegalDocs] = useState<PendingLegalDoc[]>([]);
+  const [legalDocStatus, setLegalDocStatus] = useState<LegalDocStatus>('not_submitted');
+  const [legalDocNote, setLegalDocNote] = useState('');
+  const [legalUploadingDoc, setLegalUploadingDoc] = useState<LegalTitleDocType | null>(null);
+  const [legalUploadProgress, setLegalUploadProgress] = useState<number>(0);
+  const [legalDocError, setLegalDocError] = useState('');
+  const [legalDocMsg, setLegalDocMsg] = useState('');
+  const [submittingLegalDocs, setSubmittingLegalDocs] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<{ title: string; fileName: string; mimeType: string; url: string } | null>(null);
+
   useEffect(() => {
     if (!editId) return;
     let active = true;
@@ -137,14 +182,12 @@ export function AddPropertyWizardPage() {
         setSubcategory(p.subcategory);
         setDescription(p.description);
         setAddress(p.address);
+        setBuildingNumber(p.buildingNumber || '');
         setCorridor(p.corridor);
         setLga(p.lga);
         setCity(p.city);
         setState(p.state);
         setCountry(p.country || 'Nigeria');
-        setLatitude(p.latitude);
-        setLongitude(p.longitude);
-        setBeaconRef(p.beaconRef);
         setBedrooms(p.bedrooms);
         setBathrooms(p.bathrooms);
         setAreaSqm(p.areaSqm);
@@ -167,6 +210,8 @@ export function AddPropertyWizardPage() {
         setTitleDocType(p.titleDocType);
         setSurveyPlanNo(p.surveyPlanNo);
         setBureauFileNo(p.bureauFileNo);
+        setLegalDocStatus(p.legalDocStatus || 'not_submitted');
+        setLegalDocNote(p.legalDocNote || '');
         setFeatures(normalizeFeaturesList(p.features, p.amenities));
         setImages(p.images);
         setVideoUrl(p.videoUrl);
@@ -174,6 +219,20 @@ export function AddPropertyWizardPage() {
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'Unable to load listing for editing.');
       });
+
+    apiFetch<{ legalDocStatus: LegalDocStatus; legalDocNote: string; documents: PropertyLegalDocument[] }>(
+      `/api/vendor/properties/${editId}/legal-docs`
+    )
+      .then((res) => {
+        if (!active) return;
+        setLegalDocs(res.documents || []);
+        if (res.legalDocStatus) setLegalDocStatus(res.legalDocStatus);
+        if (res.legalDocNote !== undefined) setLegalDocNote(res.legalDocNote);
+      })
+      .catch(() => {
+        // Ignore if empty or unavailable on initial load
+      });
+
     return () => {
       active = false;
     };
@@ -218,6 +277,161 @@ export function AddPropertyWizardPage() {
       setUploading(false);
     }
   };
+
+  const handleLegalDocSelect = async (
+    docType: LegalTitleDocType,
+    e: React.ChangeEvent<HTMLInputElement>,
+    replaceId?: string
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setLegalDocError('');
+    setLegalDocMsg('');
+
+    const normalizedMime = file.type === 'image/jpg' ? 'image/jpeg' : file.type;
+    if (!(ALLOWED_LEGAL_DOC_MIME_TYPES as readonly string[]).includes(normalizedMime)) {
+      setLegalDocError('Only PDF, JPG, and PNG files are accepted for legal title documents.');
+      return;
+    }
+    if (file.size > MAX_LEGAL_DOC_SIZE_BYTES) {
+      setLegalDocError('Document exceeds the 8MB maximum file size.');
+      return;
+    }
+
+    setLegalUploadingDoc(docType);
+    setLegalUploadProgress(20);
+    try {
+      const dataBase64: string = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onprogress = (ev) => {
+          if (ev.lengthComputable) {
+            setLegalUploadProgress(Math.min(70, Math.round((ev.loaded / ev.total) * 70)));
+          }
+        };
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error('Unable to read the selected document file.'));
+        reader.readAsDataURL(file);
+      });
+
+      if (editId) {
+        setLegalUploadProgress(85);
+        const res = await apiFetch<{ uploaded: boolean; legalDocStatus: LegalDocStatus; document: PropertyLegalDocument }>(
+          `/api/vendor/properties/${editId}/legal-docs`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              docType,
+              fileName: file.name,
+              mimeType: normalizedMime,
+              fileSize: file.size,
+              dataBase64,
+              replaceId: replaceId || '',
+            }),
+          }
+        );
+        setLegalUploadProgress(100);
+        setLegalDocs((prev) => {
+          const filtered = replaceId ? prev.filter((d) => d.id !== replaceId) : prev;
+          return [res.document, ...filtered];
+        });
+        setLegalDocStatus(res.legalDocStatus);
+        setLegalDocMsg(`${getLegalTitleCategoryLabel(docType)} uploaded privately. Status is not yet verified until manual review.`);
+      } else {
+        setLegalUploadProgress(100);
+        setPendingLegalDocs((prev) => {
+          const filtered = replaceId ? prev.filter((d) => d.tempId !== replaceId) : prev;
+          return [
+            {
+              tempId: `tmp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+              docType,
+              fileName: file.name,
+              mimeType: normalizedMime,
+              fileSize: file.size,
+              dataBase64,
+            },
+            ...filtered,
+          ];
+        });
+        if (legalDocStatus === 'not_submitted') {
+          setLegalDocStatus('documents_uploaded');
+        }
+        setLegalDocMsg(`${getLegalTitleCategoryLabel(docType)} queued privately and will upload when you save or publish this property.`);
+      }
+    } catch (err) {
+      setLegalDocError(err instanceof Error ? err.message : 'Unable to upload legal document.');
+    } finally {
+      setTimeout(() => {
+        setLegalUploadingDoc(null);
+        setLegalUploadProgress(0);
+      }, 250);
+    }
+  };
+
+  const handleDeleteLegalDoc = async (docId: string, isPending = false) => {
+    setLegalDocError('');
+    setLegalDocMsg('');
+    if (isPending) {
+      setPendingLegalDocs((prev) => {
+        const next = prev.filter((d) => d.tempId !== docId);
+        if (next.length === 0 && legalDocs.length === 0) {
+          setLegalDocStatus('not_submitted');
+        }
+        return next;
+      });
+      setLegalDocMsg('Queued document removed.');
+      return;
+    }
+    if (!editId) return;
+    try {
+      const res = await apiFetch<{ deleted: boolean; remainingCount: number }>(
+        `/api/vendor/properties/${editId}/legal-docs/${docId}`,
+        { method: 'DELETE' }
+      );
+      setLegalDocs((prev) => prev.filter((d) => d.id !== docId));
+      if (res.remainingCount === 0 && pendingLegalDocs.length === 0) {
+        setLegalDocStatus('not_submitted');
+      }
+      setLegalDocMsg('Document removed from private storage.');
+    } catch (err) {
+      setLegalDocError(err instanceof Error ? err.message : 'Unable to remove document.');
+    }
+  };
+
+  const handleSubmitLegalDocsForReview = async () => {
+    if (!editId) {
+      setLegalDocMsg('Click "Save Draft" or "Publish Listing" to save your property and submit your queued legal documents for manual review.');
+      return;
+    }
+    setSubmittingLegalDocs(true);
+    setLegalDocError('');
+    setLegalDocMsg('');
+    try {
+      const res = await apiFetch<{ submitted: boolean; legalDocStatus: LegalDocStatus }>(
+        `/api/vendor/properties/${editId}/legal-docs/submit`,
+        { method: 'POST' }
+      );
+      setLegalDocStatus(res.legalDocStatus);
+      setLegalDocs((prev) => prev.map((d) => ({ ...d, status: res.legalDocStatus })));
+      setLegalDocMsg('Legal title documents submitted and queued for manual review.');
+    } catch (err) {
+      setLegalDocError(err instanceof Error ? err.message : 'Unable to submit documents for review.');
+    } finally {
+      setSubmittingLegalDocs(false);
+    }
+  };
+
+  const formatFileSize = (bytes?: number) => {
+    if (!bytes) return '';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
+  const totalLegalDocCount = legalDocs.length + pendingLegalDocs.length;
+  const missingRequiredLegalDocs = REQUIRED_LEGAL_DOC_TYPES.filter(
+    (reqType) => !legalDocs.some((d) => d.docType === reqType) && !pendingLegalDocs.some((d) => d.docType === reqType)
+  );
 
   const groupedFeatures = useMemo(() => splitPropertyFeatures(features), [features]);
 
@@ -345,14 +559,12 @@ export function AddPropertyWizardPage() {
       priceUnit,
       shortletDetails: shortletPayload,
       address,
+      buildingNumber: buildingNumber.trim(),
       corridor: corridor || city,
       lga,
       city,
       state,
       country: country.trim() || 'Nigeria',
-      latitude: Number(latitude),
-      longitude: Number(longitude),
-      beaconRef,
       bedrooms: Number(bedrooms),
       bathrooms: Number(bathrooms),
       areaSqm: Number(areaSqm),
@@ -370,16 +582,39 @@ export function AddPropertyWizardPage() {
     };
 
     try {
+      let targetPropertyId = editId || '';
       if (editId) {
         await apiFetch(`/api/vendor/properties/${editId}`, {
           method: 'PATCH',
           body: JSON.stringify(payload),
         });
       } else {
-        await apiFetch('/api/vendor/properties', {
+        const created = await apiFetch<{ property: import('../../shared/types').PropertyListing }>('/api/vendor/properties', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
+        targetPropertyId = created.property.id;
+      }
+
+      if (targetPropertyId && pendingLegalDocs.length > 0) {
+        for (const pdoc of pendingLegalDocs) {
+          await apiFetch(`/api/vendor/properties/${targetPropertyId}/legal-docs`, {
+            method: 'POST',
+            body: JSON.stringify({
+              docType: pdoc.docType,
+              fileName: pdoc.fileName,
+              mimeType: pdoc.mimeType,
+              fileSize: pdoc.fileSize,
+              dataBase64: pdoc.dataBase64,
+            }),
+          });
+        }
+        setPendingLegalDocs([]);
+        if (submitForReview) {
+          await apiFetch(`/api/vendor/properties/${targetPropertyId}/legal-docs/submit`, {
+            method: 'POST',
+          });
+        }
       }
 
       setSuccessMsg(
@@ -529,18 +764,13 @@ export function AddPropertyWizardPage() {
 
             {step === 2 && (
               <div className="space-y-4">
-                <h2 className="font-display font-bold text-lg text-[#0B1B48]">Step 2: Location Corridor & Geodetic Beacons</h2>
                 <div>
-                  <label className="block text-xs font-bold mb-1">Street Address / Estate Axis *</label>
-                  <input
-                    type="text"
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                    placeholder="e.g. Admiralty Way Axis, Lekki Phase 1, Lagos"
-                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
-                  />
+                  <h2 className="font-display font-bold text-lg text-[#0B1B48]">Step 2: Property Location &amp; Address</h2>
+                  <p className="text-xs text-[#5A6782] mt-0.5">
+                    Provide clear, human-readable address details so buyers and guests can identify the neighbourhood accurately.
+                  </p>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-bold mb-1">Country *</label>
                     <input
@@ -559,34 +789,66 @@ export function AddPropertyWizardPage() {
                   </div>
                   <div>
                     <label className="block text-xs font-bold mb-1">State / Region *</label>
-                    <input type="text" value={state} onChange={(e) => setState(e.target.value)} className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
+                    <input
+                      type="text"
+                      value={state}
+                      onChange={(e) => setState(e.target.value)}
+                      placeholder="e.g. Lagos"
+                      className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                    />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold mb-1">City</label>
-                    <input type="text" value={city} onChange={(e) => setCity(e.target.value)} className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold mb-1">LGA / District</label>
-                    <input type="text" value={lga} onChange={(e) => setLga(e.target.value)} className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold mb-1">Corridor</label>
-                    <input type="text" value={corridor} onChange={(e) => setCorridor(e.target.value)} placeholder="Lekki Phase 1" className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm" />
+                    <label className="block text-xs font-bold mb-1">City or Town *</label>
+                    <input
+                      type="text"
+                      value={city}
+                      onChange={(e) => setCity(e.target.value)}
+                      placeholder="e.g. Lagos"
+                      className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                    />
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-bold mb-1">Beacon Pillar Ref</label>
-                    <input type="text" value={beaconRef} onChange={(e) => setBeaconRef(e.target.value)} className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm font-mono" />
+                    <label className="block text-xs font-bold mb-1">Local Government Area (LGA)</label>
+                    <input
+                      type="text"
+                      value={lga}
+                      onChange={(e) => setLga(e.target.value)}
+                      placeholder="e.g. Eti-Osa"
+                      className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                    />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold mb-1">Latitude</label>
-                    <input type="number" step="0.0001" value={latitude} onChange={(e) => setLatitude(Number(e.target.value))} className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm font-mono" />
+                    <label className="block text-xs font-bold mb-1">Estate / Neighbourhood</label>
+                    <input
+                      type="text"
+                      value={corridor}
+                      onChange={(e) => setCorridor(e.target.value)}
+                      placeholder="e.g. Lekki Phase 1"
+                      className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                    />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold mb-1">Longitude</label>
-                    <input type="number" step="0.0001" value={longitude} onChange={(e) => setLongitude(Number(e.target.value))} className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm font-mono" />
+                    <label className="block text-xs font-bold mb-1">House / Plot / Building Number</label>
+                    <input
+                      type="text"
+                      value={buildingNumber}
+                      onChange={(e) => setBuildingNumber(e.target.value)}
+                      placeholder="e.g. Plot 14 / House 8B"
+                      className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                    />
                   </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold mb-1">Street Address *</label>
+                  <input
+                    type="text"
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    placeholder="e.g. Admiralty Way Axis, Lekki Phase 1"
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-sm"
+                  />
                 </div>
               </div>
             )}
@@ -800,35 +1062,252 @@ export function AddPropertyWizardPage() {
             {step === 5 && (
               <div className="space-y-6">
                 <div>
-                  <h2 className="font-display font-bold text-lg text-[#0B1B48]">Step 5: Legal Title Deeds, Infrastructure & Amenities</h2>
+                  <h2 className="font-display font-bold text-lg text-[#0B1B48]">Step 5: Legal Title Deeds &amp; Documentation, Infrastructure &amp; Amenities</h2>
                   <p className="text-xs text-[#5A6782] mt-0.5">
-                    Select preset infrastructure and amenities or add custom items specific to this asset.
+                    Upload supporting property legal title documents privately, then select preset infrastructure and amenities or add custom items.
                   </p>
                 </div>
 
+                {/* Primary Title Reference Summary */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-bold mb-1">Title Document Type</label>
+                    <label className="block text-xs font-bold mb-1">Primary Title Document Type</label>
                     <select value={titleDocType} onChange={(e) => setTitleDocType(e.target.value)} className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-xs">
-                      <option>Certificate of Occupancy (C of O)</option>
-                      <option>Governor&apos;s Consent</option>
-                      <option>Government Gazette & Reg. Survey</option>
-                      <option>Registered Survey & Deed</option>
+                      {LEGAL_TITLE_DOC_CATEGORIES.map((cat) => (
+                        <option key={cat.value} value={cat.label}>{cat.label}</option>
+                      ))}
                       {purpose === 'shortlet' && (
                         <>
-                          <option>Property Ownership / Landlord Mandate</option>
-                          <option>Sublease / Shortlet Authorization</option>
+                          <option value="Property Ownership / Landlord Mandate">Property Ownership / Landlord Mandate</option>
+                          <option value="Sublease / Shortlet Authorization">Sublease / Shortlet Authorization</option>
                         </>
                       )}
                     </select>
                   </div>
                   <div>
                     <label className="block text-xs font-bold mb-1">Survey Plan Number</label>
-                    <input type="text" value={surveyPlanNo} onChange={(e) => setSurveyPlanNo(e.target.value)} placeholder="OG/SURV/0912/2020" className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-xs font-mono" />
+                    <input type="text" value={surveyPlanNo} onChange={(e) => setSurveyPlanNo(e.target.value)} placeholder="e.g. OG/SURV/0912/2020" className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-xs font-mono" />
                   </div>
                   <div>
                     <label className="block text-xs font-bold mb-1">Land Bureau File No</label>
-                    <input type="text" value={bureauFileNo} onChange={(e) => setBureauFileNo(e.target.value)} placeholder="LND/2024/LK-40912" className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-xs font-mono" />
+                    <input type="text" value={bureauFileNo} onChange={(e) => setBureauFileNo(e.target.value)} placeholder="e.g. LND/2024/LK-40912" className="w-full px-3 py-2 rounded-lg bg-[#F4F6FA] border border-[#DCE3F0] text-xs font-mono" />
+                  </div>
+                </div>
+
+                {/* Private Legal Title Deeds & Documentation Uploader */}
+                <div className="rounded-lg border border-[#DCE3F0] bg-[#F4F6FA] p-4 sm:p-5 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 text-xs font-bold text-[#0B1B48]">
+                        <Lock className="w-4 h-4 text-[#1B3688]" />
+                        <span>Legal Title Deeds &amp; Documentation (Private Upload)</span>
+                      </div>
+                      <p className="text-[11px] text-[#5A6782] max-w-2xl">
+                        Files are stored privately for review only and never appear in public property photos. Upload whichever title documents apply to this property (PDF, JPG, or PNG, max 8MB each). Uploaded documents are <strong>never auto-approved</strong>.
+                      </p>
+                      <p className="text-[11px] text-[#1B3688] font-medium">
+                        Note: Property Legal Documentation review is separate from Verified Agent company verification.
+                      </p>
+                    </div>
+                    <span className={`px-2.5 py-1 rounded text-[10px] font-bold uppercase ${getLegalDocStatusMeta(legalDocStatus).badgeClass}`}>
+                      {getLegalDocStatusMeta(legalDocStatus).label}
+                    </span>
+                  </div>
+
+                  {legalDocNote && (
+                    <div className="p-3 rounded-md bg-white border border-[#DCE3F0] text-xs text-[#334155]">
+                      <strong className="text-[#0B1B48]">Reviewer Note:</strong> {legalDocNote}
+                    </div>
+                  )}
+
+                  {legalUploadingDoc && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-[#1B3688]">
+                        <span>Uploading {getLegalTitleCategoryLabel(legalUploadingDoc)}...</span>
+                        <span className="tabular-nums">{legalUploadProgress}%</span>
+                      </div>
+                      <div className="h-1.5 rounded bg-[#DCE3F0] overflow-hidden">
+                        <div className="h-full bg-[#1B3688] transition-all" style={{ width: `${legalUploadProgress}%` }} />
+                      </div>
+                    </div>
+                  )}
+
+                  {legalDocError && (
+                    <div className="p-2.5 rounded-md bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+                      {legalDocError}
+                    </div>
+                  )}
+                  {legalDocMsg && (
+                    <div className="p-2.5 rounded-md bg-[#DCFCE7] border border-[#BBF7D0] text-xs font-semibold text-[#15803D]">
+                      {legalDocMsg}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {LEGAL_TITLE_DOC_CATEGORIES.map((cat) => {
+                      const uploadedMatch = legalDocs.find((d) => d.docType === cat.value);
+                      const pendingMatch = pendingLegalDocs.find((d) => d.docType === cat.value);
+                      const hasDoc = Boolean(uploadedMatch || pendingMatch);
+                      const isRequired = REQUIRED_LEGAL_DOC_TYPES.includes(cat.value);
+
+                      return (
+                        <div
+                          key={cat.value}
+                          className={`p-3.5 rounded-md border bg-white space-y-2.5 ${
+                            hasDoc ? 'border-[#1B3688]/40' : 'border-[#DCE3F0]'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <FileText className="w-3.5 h-3.5 text-[#1B3688] shrink-0" />
+                                <span className="text-xs font-bold text-[#0B1B48]">{cat.label}</span>
+                                {isRequired ? (
+                                  <span className="text-[10px] font-bold text-red-600 uppercase">Required</span>
+                                ) : (
+                                  <span className="text-[10px] text-[#5A6782]">Optional</span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-[#5A6782] mt-0.5 leading-snug">{cat.description}</p>
+                            </div>
+                          </div>
+
+                          {uploadedMatch && (
+                            <div className="p-2 rounded bg-[#F4F6FA] border border-[#DCE3F0] space-y-2">
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-semibold text-[#0B1B48] truncate" title={uploadedMatch.fileName}>
+                                  {uploadedMatch.fileName}
+                                </span>
+                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${getLegalDocStatusMeta(uploadedMatch.status).badgeClass}`}>
+                                  {getLegalDocStatusMeta(uploadedMatch.status).label}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                {uploadedMatch.fileSize ? (
+                                  <span className="text-[#5A6782]">{formatFileSize(uploadedMatch.fileSize)}</span>
+                                ) : null}
+                                {uploadedMatch.fileUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPreviewDoc({
+                                        title: cat.label,
+                                        fileName: uploadedMatch.fileName,
+                                        mimeType: uploadedMatch.mimeType,
+                                        url: uploadedMatch.fileUrl!,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 font-bold text-[#1B3688] hover:underline"
+                                  >
+                                    <Eye className="w-3 h-3" /> Preview
+                                  </button>
+                                )}
+                                <label className="inline-flex items-center gap-1 font-bold text-[#0B1B48] hover:underline cursor-pointer">
+                                  <RefreshCw className="w-3 h-3" /> Replace
+                                  <input
+                                    type="file"
+                                    accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                                    onChange={(e) => handleLegalDocSelect(cat.value, e, uploadedMatch.id)}
+                                    className="hidden"
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteLegalDoc(uploadedMatch.id, false)}
+                                  className="inline-flex items-center gap-1 font-bold text-red-600 hover:underline ml-auto"
+                                >
+                                  <Trash2 className="w-3 h-3" /> Remove
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {!uploadedMatch && pendingMatch && (
+                            <div className="p-2 rounded bg-[#FEF9C3]/50 border border-[#E8C547] space-y-2">
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-semibold text-[#0B1B48] truncate" title={pendingMatch.fileName}>
+                                  {pendingMatch.fileName}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-white text-[#854D0E] border border-[#E8C547] text-[9px] font-bold uppercase shrink-0">
+                                  Queued
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                <span className="text-[#5A6782]">{formatFileSize(pendingMatch.fileSize)}</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewDoc({
+                                      title: cat.label,
+                                      fileName: pendingMatch.fileName,
+                                      mimeType: pendingMatch.mimeType,
+                                      url: pendingMatch.dataBase64,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 font-bold text-[#1B3688] hover:underline"
+                                >
+                                  <Eye className="w-3 h-3" /> Preview
+                                </button>
+                                <label className="inline-flex items-center gap-1 font-bold text-[#0B1B48] hover:underline cursor-pointer">
+                                  <RefreshCw className="w-3 h-3" /> Replace
+                                  <input
+                                    type="file"
+                                    accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                                    onChange={(e) => handleLegalDocSelect(cat.value, e, pendingMatch.tempId)}
+                                    className="hidden"
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteLegalDoc(pendingMatch.tempId, true)}
+                                  className="inline-flex items-center gap-1 font-bold text-red-600 hover:underline ml-auto"
+                                >
+                                  <Trash2 className="w-3 h-3" /> Remove
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {!hasDoc && (
+                            <label className="inline-flex items-center justify-center gap-1.5 w-full px-3 py-2 rounded-md border border-dashed border-[#1B3688]/40 bg-[#F4F6FA] hover:bg-[#EEF2FA] text-[11px] font-bold text-[#1B3688] cursor-pointer">
+                              <UploadCloud className="w-3.5 h-3.5" />
+                              <span>Upload PDF, JPG, or PNG (max 8MB)</span>
+                              <input
+                                type="file"
+                                accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                                onChange={(e) => handleLegalDocSelect(cat.value, e)}
+                                className="hidden"
+                              />
+                            </label>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#DCE3F0]">
+                    <div className="text-[11px] text-[#5A6782]">
+                      {totalLegalDocCount} document{totalLegalDocCount === 1 ? '' : 's'} attached privately
+                      {missingRequiredLegalDocs.length > 0
+                        ? ` · Missing required: ${missingRequiredLegalDocs.map((t) => getLegalTitleCategoryLabel(t)).join(', ')}`
+                        : ''}
+                    </div>
+                    {editId && legalDocs.length > 0 && legalDocStatus !== 'approved' && legalDocStatus !== 'awaiting_review' && legalDocStatus !== 'under_review' && (
+                      <button
+                        type="button"
+                        disabled={submittingLegalDocs}
+                        onClick={handleSubmitLegalDocsForReview}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#0B1B48] hover:bg-[#1B3688] text-white text-xs font-bold disabled:opacity-60"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>{submittingLegalDocs ? 'Submitting...' : 'Submit Documents for Review'}</span>
+                      </button>
+                    )}
+                    {!editId && pendingLegalDocs.length > 0 && (
+                      <span className="text-[11px] font-semibold text-[#1B3688]">
+                        Queued documents upload automatically when you save draft or publish.
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -1133,7 +1612,9 @@ export function AddPropertyWizardPage() {
                     {category.replace('_', ' ')} · {purpose === 'shortlet' ? 'Shortlet Apartment' : purpose === 'rent' ? 'Long-Term Rent' : titleDocType}
                   </div>
                   <div className="font-display font-extrabold text-xl text-[#0B1B48]">{title || 'Untitled Property Asset'}</div>
-                  <div className="text-xs text-[#5A6782]">{address || 'Address pending'} · {city}, {state}, {country}</div>
+                  <div className="text-xs text-[#5A6782]">
+                    {[buildingNumber, address || 'Address pending', corridor, city, state, country].filter(Boolean).join(' · ')}
+                  </div>
                   <PriceDisplay
                     amountNgn={priceNgn}
                     suffix={priceUnit && priceUnit !== 'Outright' ? ` / ${priceUnit}` : ''}
@@ -1145,6 +1626,13 @@ export function AddPropertyWizardPage() {
                       Shortlet Terms: Up to {maxGuests} Guests · Min {minStayNights} {minStayNights === 1 ? 'Night' : 'Nights'} · Check-In {checkInTime} / Check-Out {checkOutTime}
                     </div>
                   )}
+                  <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-[#DCE3F0]">
+                    <span className="font-semibold text-[#0B1B48]">Legal Documentation Status:</span>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${getLegalDocStatusMeta(legalDocStatus).badgeClass}`}>
+                      {getLegalDocStatusMeta(legalDocStatus).label}
+                    </span>
+                    <span className="text-[#5A6782]">({totalLegalDocCount} private file{totalLegalDocCount === 1 ? '' : 's'})</span>
+                  </div>
                   {(groupedFeatures.infrastructure.length > 0 || groupedFeatures.amenities.length > 0) && (
                     <div className="pt-3 border-t border-[#DCE3F0] grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       <div>
@@ -1179,9 +1667,9 @@ export function AddPropertyWizardPage() {
                 <div className="space-y-2 text-xs">
                   {[
                     { ok: title.trim().length >= 5, label: 'Property Title & Classification' },
-                    { ok: address.trim().length >= 5 && Boolean(state) && Boolean(country), label: 'Street Address, State & Country Geo-Tag' },
+                    { ok: address.trim().length >= 5 && Boolean(city) && Boolean(state) && Boolean(country), label: 'Street Address, City, State & Country Details' },
                     { ok: priceNgn > 0, label: 'Listing Valuation (Primary NGN)' },
-                    { ok: Boolean(surveyPlanNo || bureauFileNo), label: 'Cadastral Survey / Bureau File Reference' },
+                    { ok: totalLegalDocCount > 0 || Boolean(surveyPlanNo || bureauFileNo), label: 'Title Reference or Private Legal Document Uploaded' },
                     { ok: images.length >= 1, label: 'High-Definition Property Media Uploaded' },
                   ].map((chk) => (
                     <div key={chk.label} className="flex items-center gap-2">
@@ -1314,6 +1802,48 @@ export function AddPropertyWizardPage() {
           </aside>
         </div>
       </div>
+
+      {/* Private Document Preview Modal (no window.open) */}
+      {previewDoc && (
+        <div
+          className="fixed inset-0 z-50 bg-[#071336]/75 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${previewDoc.title}`}
+        >
+          <div className="bg-white rounded-lg border border-[#DCE3F0] w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#DCE3F0] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-bold uppercase text-[#1B3688]">{previewDoc.title} · Private Preview</div>
+                <div className="text-sm font-bold text-[#0B1B48] truncate">{previewDoc.fileName}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewDoc(null)}
+                className="p-1.5 rounded-md hover:bg-[#F4F6FA] text-[#5A6782]"
+                aria-label="Close document preview"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto bg-[#F4F6FA] p-4 flex items-center justify-center min-h-[320px]">
+              {previewDoc.mimeType === 'application/pdf' || previewDoc.url.startsWith('data:application/pdf') ? (
+                <iframe
+                  src={previewDoc.url}
+                  title={previewDoc.fileName}
+                  className="w-full h-[65vh] rounded border border-[#DCE3F0] bg-white"
+                />
+              ) : (
+                <img
+                  src={previewDoc.url}
+                  alt={previewDoc.fileName}
+                  className="max-w-full max-h-[65vh] object-contain rounded border border-[#DCE3F0] bg-white"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </PortalShell>
   );
 }

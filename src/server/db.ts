@@ -28,6 +28,9 @@ export function initDatabase(): void {
       email_verified INTEGER NOT NULL DEFAULT 0,
       otp_code_hash TEXT DEFAULT '',
       otp_expires_at TEXT DEFAULT '',
+      avatar_url TEXT DEFAULT '',
+      onboarding_step INTEGER NOT NULL DEFAULT 1,
+      onboarding_completed INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
 
@@ -163,13 +166,14 @@ export function initDatabase(): void {
       price_unit TEXT DEFAULT '',
       shortlet_details_json TEXT DEFAULT NULL,
       address TEXT DEFAULT '',
+      building_number TEXT DEFAULT '',
       corridor TEXT DEFAULT '',
       lga TEXT DEFAULT '',
       city TEXT DEFAULT '',
       state TEXT DEFAULT '',
       country TEXT DEFAULT 'Nigeria',
-      latitude REAL NOT NULL DEFAULT 6.4474,
-      longitude REAL NOT NULL DEFAULT 3.4731,
+      latitude REAL DEFAULT NULL,
+      longitude REAL DEFAULT NULL,
       beacon_ref TEXT DEFAULT '',
       bedrooms INTEGER NOT NULL DEFAULT 0,
       bathrooms INTEGER NOT NULL DEFAULT 0,
@@ -180,6 +184,8 @@ export function initDatabase(): void {
       title_doc_type TEXT DEFAULT 'Certificate of Occupancy (C of O)',
       survey_plan_no TEXT DEFAULT '',
       bureau_file_no TEXT DEFAULT '',
+      legal_doc_status TEXT NOT NULL DEFAULT 'not_submitted',
+      legal_doc_note TEXT DEFAULT '',
       scuml_cleared INTEGER NOT NULL DEFAULT 1,
       escrow_locked INTEGER NOT NULL DEFAULT 0,
       walk_score INTEGER NOT NULL DEFAULT 85,
@@ -359,6 +365,26 @@ function runMigrations(): void {
   if (!propCols.has('shortlet_details_json')) {
     db.exec("ALTER TABLE properties ADD COLUMN shortlet_details_json TEXT DEFAULT NULL;");
   }
+  if (!propCols.has('building_number')) {
+    db.exec("ALTER TABLE properties ADD COLUMN building_number TEXT DEFAULT '';");
+  }
+  if (!propCols.has('legal_doc_status')) {
+    db.exec("ALTER TABLE properties ADD COLUMN legal_doc_status TEXT NOT NULL DEFAULT 'not_submitted';");
+  }
+  if (!propCols.has('legal_doc_note')) {
+    db.exec("ALTER TABLE properties ADD COLUMN legal_doc_note TEXT DEFAULT '';");
+  }
+
+  const userCols = getColumnNames('users');
+  if (!userCols.has('avatar_url')) {
+    db.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT DEFAULT '';");
+  }
+  if (!userCols.has('onboarding_step')) {
+    db.exec('ALTER TABLE users ADD COLUMN onboarding_step INTEGER NOT NULL DEFAULT 1;');
+  }
+  if (!userCols.has('onboarding_completed')) {
+    db.exec('ALTER TABLE users ADD COLUMN onboarding_completed INTEGER NOT NULL DEFAULT 0;');
+  }
 
   // Ensure new tables exist on older databases
   db.exec(`
@@ -411,6 +437,24 @@ function runMigrations(): void {
       admin_note TEXT DEFAULT '',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS property_legal_documents (
+      id TEXT PRIMARY KEY,
+      property_id TEXT NOT NULL,
+      vendor_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      doc_type TEXT NOT NULL,
+      doc_label TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      stored_name TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      file_size INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'documents_uploaded',
+      reviewer_note TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE CASCADE,
+      FOREIGN KEY (vendor_id) REFERENCES vendor_profiles(id) ON DELETE CASCADE
     );
   `);
 

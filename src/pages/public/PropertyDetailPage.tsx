@@ -12,7 +12,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Compass,
   Cpu,
   ExternalLink,
   MapPin,
@@ -21,7 +20,6 @@ import {
   Moon,
   Phone,
   Play,
-  Share2,
   Sparkles,
   Users,
   Wrench,
@@ -30,9 +28,11 @@ import { useApp } from '../../context/AppContext';
 import type { PropertyListing, VerificationStatus } from '../../shared/types';
 import { splitPropertyFeatures } from '../../shared/features';
 import { getVerificationMeta } from '../../shared/verification';
+import { getLegalDocStatusMeta } from '../../shared/legalDocs';
 import { SafeImage } from '../../components/SafeImage';
 import { PropertyCard } from '../../components/PropertyCard';
 import { PriceDisplay } from '../../components/PriceDisplay';
+import { PropertyShareButton } from '../../components/PropertyShareButton';
 
 interface VendorMeta {
   id: string;
@@ -60,7 +60,6 @@ export function PropertyDetailPage() {
   const [activeImage, setActiveImage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [coordValidated, setCoordValidated] = useState(false);
 
   const [fullName, setFullName] = useState(user ? `${user.firstName} ${user.lastName}` : '');
   const [email, setEmail] = useState(user?.email || '');
@@ -182,9 +181,20 @@ export function PropertyDetailPage() {
   const totalImages = property.images.length;
   const currentImg = property.images[activeImage] || property.images[0];
 
+  const legalMeta = getLegalDocStatusMeta(property.legalDocStatus);
+  const fullStreet = [property.buildingNumber, property.address].filter(Boolean).join(', ');
   const locationDisplay = [
-    property.address,
-    property.country && !property.address.toLowerCase().includes(property.country.toLowerCase())
+    fullStreet,
+    property.corridor && !fullStreet.toLowerCase().includes(property.corridor.toLowerCase())
+      ? property.corridor
+      : '',
+    property.city && !fullStreet.toLowerCase().includes(property.city.toLowerCase())
+      ? property.city
+      : '',
+    property.state && !fullStreet.toLowerCase().includes(property.state.toLowerCase())
+      ? property.state
+      : '',
+    property.country && !fullStreet.toLowerCase().includes(property.country.toLowerCase())
       ? property.country
       : '',
   ]
@@ -203,14 +213,7 @@ export function PropertyDetailPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => navigator.clipboard?.writeText(window.location.href)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-[#DCE3F0] text-[#0B1B48] font-semibold hover:bg-[#F4F6FA]"
-          >
-            <Share2 className="w-3.5 h-3.5" />
-            <span>Share</span>
-          </button>
+          <PropertyShareButton property={property} variant="button" />
           <button
             type="button"
             onClick={async () => {
@@ -382,54 +385,47 @@ export function PropertyDetailPage() {
           <div className="bg-white rounded-lg border border-[#DCE3F0] p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#DCE3F0]">
               <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#1B3688]">TREMP Certified Authenticity</span>
-                <h2 className="font-display font-bold text-lg text-[#0B1B48]">Government Title & Registry Verification</h2>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#1B3688]">Property Documentation</span>
+                <h2 className="font-display font-bold text-lg text-[#0B1B48]">Legal Title &amp; Documentation Status</h2>
               </div>
-              <span className="px-2.5 py-1 rounded-md bg-[#DCFCE7] text-[#15803D] text-xs font-bold">
-                Registry File Recorded
+              <span className={`px-2.5 py-1 rounded-md text-xs font-bold ${legalMeta.badgeClass}`}>
+                {legalMeta.label}
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 py-4">
               <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A6782]">Title Document</span>
-                <div className="font-display font-bold text-sm text-[#0B1B48] mt-1">{property.titleDocType}</div>
-                <div className="text-xs text-[#5A6782] font-mono mt-0.5">File: {property.bureauFileNo || 'Registry Verified'}</div>
-              </div>
-              <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A6782]">Cadastral Survey Plan</span>
-                <div className="font-display font-bold text-sm text-[#0B1B48] mt-1 font-mono">
-                  {property.surveyPlanNo || 'SURV/VERIFIED/2024'}
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A6782]">Declared Title Type</span>
+                <div className="font-display font-bold text-sm text-[#0B1B48] mt-1">
+                  {property.titleDocType || 'Not specified'}
                 </div>
-                <div className="text-xs text-[#5A6782] mt-0.5">Surveyor General Certified</div>
+                {property.bureauFileNo && (
+                  <div className="text-xs text-[#5A6782] font-mono mt-0.5">File: {property.bureauFileNo}</div>
+                )}
               </div>
               <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A6782]">Compliance Standard</span>
-                <div className="font-display font-bold text-sm text-[#0B1B48] mt-1">AML / Due Diligence</div>
-                <div className="text-xs text-[#5A6782] mt-0.5">SCUML & Anti-Fraud Screened</div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A6782]">Survey Plan Reference</span>
+                <div className="font-display font-bold text-sm text-[#0B1B48] mt-1 font-mono">
+                  {property.surveyPlanNo || 'Not provided'}
+                </div>
+                <div className="text-xs text-[#5A6782] mt-0.5">
+                  {property.legalDocStatus === 'approved' ? 'Reviewed & Approved' : 'Subject to buyer due diligence'}
+                </div>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A6782]">Property Location</span>
+                <div className="font-display font-bold text-sm text-[#0B1B48] mt-1">
+                  {[property.city, property.state].filter(Boolean).join(', ') || 'Location provided'}
+                </div>
+                <div className="text-xs text-[#5A6782] mt-0.5">
+                  {[property.lga, property.country].filter(Boolean).join(', ') || 'Verify exact plot on inspection'}
+                </div>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-md bg-[#F4F6FA] border border-[#DCE3F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-xs">
-                <Compass className="w-4 h-4 text-[#1B3688] shrink-0" />
-                <div>
-                  <span className="font-bold text-[#0B1B48]">Beacon Geodetic Coordinates (WGS84): </span>
-                  <span className="font-mono text-[#1B3688]">
-                    {property.latitude.toFixed(4)}° N, {property.longitude.toFixed(4)}° E
-                  </span>
-                  {property.beaconRef && <span className="text-[#5A6782] ml-1.5">({property.beaconRef})</span>}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCoordValidated(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#0B1B48] text-white text-xs font-bold whitespace-nowrap"
-              >
-                {coordValidated && <CheckCircle2 className="w-3.5 h-3.5 text-[#E8C547]" />}
-                <span>{coordValidated ? 'Coordinates Matched' : 'Validate Coordinates'}</span>
-              </button>
-            </div>
+            <p className="text-xs text-[#5A6782] p-3 rounded-md bg-[#F4F6FA] border border-[#DCE3F0]">
+              {legalMeta.description} Private legal documents are stored securely and are not displayed publicly. Always conduct independent legal searches before making any payment.
+            </p>
           </div>
 
           <div className="bg-white rounded-lg border border-[#DCE3F0] p-5 sm:p-6">
@@ -649,8 +645,8 @@ export function PropertyDetailPage() {
                 <div className="text-[10px] text-[#5A6782]">Listings</div>
               </div>
               <div>
-                <div className="font-display font-bold text-[#0B1B48]">100%</div>
-                <div className="text-[10px] text-[#5A6782]">Title Audit</div>
+                <div className="font-display font-bold text-[#0B1B48]">{vendor.verified ? 'Verified' : 'Standard'}</div>
+                <div className="text-[10px] text-[#5A6782]">Agent Status</div>
               </div>
               <div>
                 <div className="font-display font-bold text-[#0B1B48]">{vendor.avgResponseTime}</div>

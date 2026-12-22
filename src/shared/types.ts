@@ -85,6 +85,9 @@ export interface UserAccount {
   lastName: string;
   phone: string;
   role: UserRole;
+  avatarUrl?: string;
+  onboardingStep?: number;
+  onboardingCompleted?: boolean;
   status: 'active' | 'suspended';
   emailVerified: boolean;
   createdAt: string;
@@ -163,6 +166,38 @@ export interface KycDocument {
   createdAt: string;
 }
 
+export type LegalTitleDocType =
+  | 'deed_of_conveyance'
+  | 'power_of_attorney'
+  | 'certificate_of_occupancy'
+  | 'governors_consent'
+  | 'government_gazette'
+  | 'registered_survey_plan';
+
+export type LegalDocStatus =
+  | 'not_submitted'
+  | 'documents_uploaded'
+  | 'awaiting_review'
+  | 'under_review'
+  | 'additional_documents_required'
+  | 'approved'
+  | 'rejected';
+
+export interface PropertyLegalDocument {
+  id: string;
+  propertyId: string;
+  vendorId: string;
+  docType: LegalTitleDocType;
+  docLabel: string;
+  fileName: string;
+  mimeType: string;
+  fileSize?: number;
+  fileUrl?: string;
+  status: LegalDocStatus;
+  reviewerNote?: string;
+  createdAt: string;
+}
+
 export interface ShortletDetails {
   ratePeriod: 'night' | 'week' | 'month';
   weeklyRateNgn?: number;
@@ -197,13 +232,14 @@ export interface PropertyListing {
   priceUnit: string;
   shortletDetails?: ShortletDetails | null;
   address: string;
+  buildingNumber?: string;
   corridor: string;
   lga: string;
   city: string;
   state: string;
   country?: string;
-  latitude: number;
-  longitude: number;
+  latitude?: number | null;
+  longitude?: number | null;
   beaconRef: string;
   bedrooms: number;
   bathrooms: number;
@@ -214,6 +250,8 @@ export interface PropertyListing {
   titleDocType: string;
   surveyPlanNo: string;
   bureauFileNo: string;
+  legalDocStatus?: LegalDocStatus;
+  legalDocNote?: string;
   scumlCleared: boolean;
   walkScore: number;
   amenities: string[];
