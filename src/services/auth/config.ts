@@ -1,8 +1,7 @@
 /**
  * Explicit Authentication & Data Adapter Configuration.
  *
- * Set VITE_AUTH_ADAPTER=api in environment variables when connecting the
- * production backend/database/auth provider.
+ * Production deployments must explicitly set VITE_AUTH_ADAPTER=api.
  *
  * Default is 'local_demo' so the application works immediately for investor
  * demonstrations across any hosting environment using persistent IndexedDB
@@ -18,6 +17,12 @@ function resolveAuthAdapterMode(): AuthAdapterMode {
       : '';
   if (configured === 'api' || configured === 'production') {
     return 'api';
+  }
+  if (configured === 'local_demo') {
+    return 'local_demo';
+  }
+  if (import.meta.env.PROD) {
+    throw new Error('Production builds must explicitly set VITE_AUTH_ADAPTER=api.');
   }
   return 'local_demo';
 }

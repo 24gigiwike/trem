@@ -2,8 +2,22 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import type { Request, Response } from 'express';
 
-const RUNTIME_SESSION_SECRET = process.env.TREM_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-const RUNTIME_WEBHOOK_SECRET = process.env.TREM_WEBHOOK_SECRET || crypto.randomBytes(32).toString('hex');
+function getRuntimeSecret(name: 'TREM_SESSION_SECRET' | 'TREM_WEBHOOK_SECRET'): string {
+  const configured = process.env[name]?.trim();
+  if (configured) {
+    if (configured.length < 32) {
+      throw new Error(`${name} must contain at least 32 characters.`);
+    }
+    return configured;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(`${name} must be configured with a stable production secret.`);
+  }
+  return crypto.randomBytes(32).toString('hex');
+}
+
+const RUNTIME_SESSION_SECRET = getRuntimeSecret('TREM_SESSION_SECRET');
+const RUNTIME_WEBHOOK_SECRET = getRuntimeSecret('TREM_WEBHOOK_SECRET');
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');

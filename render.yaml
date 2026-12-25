@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: tremp-api
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build:server
+    startCommand: npm start
+    healthCheckPath: /api/neon/health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SERVE_FRONTEND
+        value: "false"
+      - key: ALLOW_DEV_PASSWORD_RESET
+        value: "false"
+      - key: DATABASE_URL
+        sync: false
+      - key: NEON_REALTIME_URL
+        sync: false
+      - key: NEON_REALTIME_SECRET
+        sync: false
+      - key: TREM_SESSION_SECRET
+        sync: false
+      - key: TREM_WEBHOOK_SECRET
+        sync: false
+      - key: FRONTEND_URL
+        sync: false

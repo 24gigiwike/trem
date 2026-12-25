@@ -2,9 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
-import type { Request, Response, NextFunction } from 'express';
+import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import { z } from 'zod';
 import { db } from './db.ts';
+import { getNeonPool, sealNeonHealthQuery } from './neon.ts';
+import { logSafeError } from './logging.ts';
 import {
   clearSessionCookie,
   generateToken,
@@ -40,18 +42,12 @@ import {
 } from '../shared/legalDocs.ts';
 
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
-if (!fs.existsSync(UPLOADS_DIR)) {
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-}
-
 const PRIVATE_KYC_DIR = path.resolve(process.cwd(), 'private_uploads', 'kyc');
-if (!fs.existsSync(PRIVATE_KYC_DIR)) {
-  fs.mkdirSync(PRIVATE_KYC_DIR, { recursive: true });
-}
-
 const PRIVATE_LEGAL_DOCS_DIR = path.resolve(process.cwd(), 'private_uploads', 'legal_docs');
-if (!fs.existsSync(PRIVATE_LEGAL_DOCS_DIR)) {
-  fs.mkdirSync(PRIVATE_LEGAL_DOCS_DIR, { recursive: true });
+if (process.env.NODE_ENV !== 'production') {
+  for (const directory of [UPLOADS_DIR, PRIVATE_KYC_DIR, PRIVATE_LEGAL_DOCS_DIR]) {
+    if (!fs.existsSync(directory)) fs.mkdirSync(directory, { recursive: true });
+  }
 }
 
 type DbUserRole = 'seeker' | 'owner' | 'estate_agent' | 'developer' | 'vendor' | 'agency' | 'admin';
@@ -80,6 +76,34 @@ interface AuthedRequest extends Request {
   rawBody?: string;
 }
 
+const requireLocalFileStorage: RequestHandler = (_req, res, next) => {
+  if (process.env.NODE_ENV === 'production') {
+    res.status(503).json({ error: 'File storage is not configured for production yet.' });
+    return;
+  }
+  next();
+};
+
+function handleAsync(handler: RequestHandler): RequestHandler {
+  return (req, res, next) => {
+    try {
+      void Promise.resolve(handler(req, res, next)).catch(next);
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+function createRouteRegistrar(router: express.Router) {
+  const wrap = (handlers: RequestHandler[]) => handlers.map(handleAsync);
+  return {
+    get: (route: string, ...handlers: RequestHandler[]) => router.get(route, ...wrap(handlers)),
+    post: (route: string, ...handlers: RequestHandler[]) => router.post(route, ...wrap(handlers)),
+    patch: (route: string, ...handlers: RequestHandler[]) => router.patch(route, ...wrap(handlers)),
+    delete: (route: string, ...handlers: RequestHandler[]) => router.delete(route, ...wrap(handlers)),
+  };
+}
+
 function getBearerToken(req: Request): string | null {
   const auth = req.headers.authorization;
   if (!auth || !auth.startsWith('Bearer ')) return null;
@@ -95,11 +119,11 @@ function getSessionToken(req: Request): { token: string; source: 'bearer' | 'coo
   return null;
 }
 
-function resolveUser(req: AuthedRequest): AuthedUser | null {
+async function resolveUser(req: AuthedRequest): Promise<AuthedUser | null> {
   const extracted = getSessionToken(req);
   if (!extracted) return null;
   const tokenHash = hashToken(extracted.token);
-  const row = db
+  const row = await db
     .prepare(
       `SELECT u.id, u.email, u.first_name, u.last_name, u.phone, u.role, u.status, u.email_verified, u.avatar_url, u.onboarding_step, u.onboarding_completed, s.expires_at
        FROM sessions s
@@ -110,7 +134,7 @@ function resolveUser(req: AuthedRequest): AuthedUser | null {
 
   if (!row) return null;
   if (new Date(String(row.expires_at)).getTime() < Date.now()) {
-    db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+    await db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
     return null;
   }
   if (row.status === 'suspended') return null;
@@ -135,8 +159,8 @@ function resolveUser(req: AuthedRequest): AuthedUser | null {
   };
 }
 
-function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
-  const user = resolveUser(req);
+async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
+  const user = await resolveUser(req);
   if (!user) {
     res.status(401).json({ error: 'Authentication required. Please sign in.' });
     return;
@@ -163,22 +187,22 @@ function requireRoles(...roles: AuthedUser['role'][]) {
   };
 }
 
-function writeAuditLog(
+async function writeAuditLog(
   actorUserId: string,
   actorRole: string,
   action: string,
   targetType: string,
   targetId: string,
   details: string
-): void {
-  db.prepare(
+): Promise<void> {
+  await db.prepare(
     `INSERT INTO audit_logs (id, actor_user_id, actor_role, action, target_type, target_id, details, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(`aud_${crypto.randomUUID().slice(0, 10)}`, actorUserId, actorRole, action, targetType, targetId, details, new Date().toISOString());
 }
 
-function createNotification(userId: string, title: string, body: string, link = '/'): void {
-  db.prepare(
+async function createNotification(userId: string, title: string, body: string, link = '/'): Promise<void> {
+  await db.prepare(
     `INSERT INTO notifications (id, user_id, title, body, link, is_read, created_at)
      VALUES (?, ?, ?, ?, ?, 0, ?)`
   ).run(`ntf_${crypto.randomUUID().slice(0, 10)}`, userId, title, body, link, new Date().toISOString());
@@ -304,12 +328,14 @@ function mapVendorRow(row: Record<string, unknown>) {
   };
 }
 
-function getVendorByUserId(userId: string) {
-  return db.prepare('SELECT * FROM vendor_profiles WHERE user_id = ?').get(userId) as Record<string, unknown> | undefined;
+async function getVendorByUserId(userId: string): Promise<Record<string, unknown> | undefined> {
+  return (await db.prepare('SELECT * FROM vendor_profiles WHERE user_id = ?').get(userId)) as
+    | Record<string, unknown>
+    | undefined;
 }
 
-function getActiveSubscription(vendorId: string) {
-  const row = db
+async function getActiveSubscription(vendorId: string) {
+  const row = await db
     .prepare(
       `SELECT * FROM subscriptions
        WHERE vendor_id = ? AND status = 'active' AND (expires_at IS NULL OR expires_at = '' OR expires_at > ?)
@@ -335,12 +361,34 @@ function getActiveSubscription(vendorId: string) {
 
 export function createApiRouter() {
   const router = express.Router();
+  const routes = createRouteRegistrar(router);
 
-  router.get('/health', (_req, res) => {
+  routes.get('/health', async (_req, res) => {
     res.json({ ok: true, service: 'tremp-marketplace-api', timestamp: new Date().toISOString() });
   });
 
-  router.get('/public/exchange-rate', (_req, res) => {
+  routes.get('/neon/health', async (_req, res) => {
+    try {
+      const { rows } = await getNeonPool().query<{ connected: boolean }>('SELECT true AS connected');
+      if (rows[0]?.connected !== true) {
+        throw new Error('Neon Postgres health query returned an unexpected result.');
+      }
+      res.json({ ok: true, service: 'neon-postgres' });
+    } catch (error) {
+      logSafeError('Neon readiness check failed.', error);
+      res.status(503).json({ ok: false, service: 'neon-postgres' });
+    }
+  });
+
+  routes.get('/neon/realtime/health-query', async (_req, res, next) => {
+    try {
+      res.json({ query: await sealNeonHealthQuery() });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  routes.get('/public/exchange-rate', async (_req, res) => {
     res.json({
       ngnPerUsd: getConfiguredNgnPerUsd(),
       source: EXCHANGE_RATE_CONFIG.source,
@@ -367,7 +415,7 @@ export function createApiRouter() {
     country: z.string().trim().max(80).optional(),
   });
 
-  router.post('/auth/register', (req, res) => {
+  routes.post('/auth/register', async (req, res) => {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid registration data.' });
@@ -384,7 +432,7 @@ export function createApiRouter() {
     }
 
     const normalizedEmail = data.email.toLowerCase();
-    const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
+    const existing = await db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
     if (existing) {
       res.status(409).json({ error: 'An account with this email already exists.' });
       return;
@@ -394,80 +442,88 @@ export function createApiRouter() {
     const now = new Date().toISOString();
     const otp = String(crypto.randomInt(100000, 999999));
     const otpExpires = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-
-    db.prepare(
-      `INSERT INTO users (id, email, password_hash, first_name, last_name, phone, role, status, email_verified, otp_code_hash, otp_expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?)`
-    ).run(userId, normalizedEmail, hashPassword(data.password), firstName, lastName, data.phone, data.role, hashToken(otp), otpExpires, now);
-
     const isVendorAccount = VENDOR_ROLES.includes(data.role);
-    if (isVendorAccount) {
-      const defaultSuffix =
-        data.role === 'estate_agent' || data.role === 'agency'
-          ? ' Realty'
-          : data.role === 'developer'
-            ? ' Developments'
-            : ' Properties';
-      const bizName = data.businessName?.trim() || `${firstName} ${lastName}${defaultSuffix}`;
-      const baseSlug = sanitizeSlug(bizName) || userId;
-      const slug = `${baseSlug}-${crypto.randomBytes(2).toString('hex')}`;
-      const vendorId = `vnd_${crypto.randomUUID().slice(0, 10)}`;
-      const repRole =
-        data.representativeRole ||
-        (data.role === 'estate_agent' || data.role === 'agency'
-          ? 'Estate Agent / Principal Broker'
-          : data.role === 'developer'
-            ? 'Property Developer'
-            : 'Property Owner');
-
-      db.prepare(
-        `INSERT INTO vendor_profiles (
-          id, user_id, entity_type, business_name, slug, representative_name, representative_role,
-          business_email, business_phone,
-          address, city, state, country, bio,
-          verification_status, verification_provider, identity_status, company_locked,
-          website_status, website_url, onboarding_step, onboarding_completed, member_since, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_started', 'manual_review', 'not_started', 0, 'not_requested', '', 1, 0, ?, ?)`
-      ).run(
-        vendorId,
-        userId,
-        data.role,
-        bizName,
-        slug,
-        `${firstName} ${lastName}`,
-        repRole,
-        normalizedEmail,
-        data.phone,
-        data.address || '',
-        data.city || 'Lagos',
-        data.state || 'Lagos',
-        data.country || 'Nigeria',
-        `${bizName} — Registered on TREMP.`,
-        String(new Date().getFullYear()),
-        now
-      );
-    }
-
     const rawToken = generateToken();
     const sessionExpires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-    db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(
-      hashToken(rawToken),
-      userId,
-      sessionExpires,
-      now
-    );
+    const registered = await db.transaction(async () => {
+      const insertedUser = await db.prepare(
+        `INSERT INTO users (id, email, password_hash, first_name, last_name, phone, role, status, email_verified, otp_code_hash, otp_expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?)
+         ON CONFLICT (email) DO NOTHING`
+      ).run(userId, normalizedEmail, hashPassword(data.password), firstName, lastName, data.phone, data.role, hashToken(otp), otpExpires, now);
+      if (!insertedUser.changes) return false;
 
-    createNotification(
-      userId,
-      'Welcome to TREMP',
-      data.role === 'seeker'
-        ? 'Your Property Seeker account is ready. Save listings and send enquiries.'
-        : 'Complete your vendor onboarding, select a package (Basic is free), and start listing properties.',
-      data.role === 'seeker' ? '/seeker' : '/vendor/onboarding'
-    );
+      if (isVendorAccount) {
+        const defaultSuffix =
+          data.role === 'estate_agent' || data.role === 'agency'
+            ? ' Realty'
+            : data.role === 'developer'
+              ? ' Developments'
+              : ' Properties';
+        const bizName = data.businessName?.trim() || `${firstName} ${lastName}${defaultSuffix}`;
+        const baseSlug = sanitizeSlug(bizName) || userId;
+        const slug = `${baseSlug}-${crypto.randomBytes(2).toString('hex')}`;
+        const vendorId = `vnd_${crypto.randomUUID().slice(0, 10)}`;
+        const repRole =
+          data.representativeRole ||
+          (data.role === 'estate_agent' || data.role === 'agency'
+            ? 'Estate Agent / Principal Broker'
+            : data.role === 'developer'
+              ? 'Property Developer'
+              : 'Property Owner');
+
+        await db.prepare(
+          `INSERT INTO vendor_profiles (
+            id, user_id, entity_type, business_name, slug, representative_name, representative_role,
+            business_email, business_phone,
+            address, city, state, country, bio,
+            verification_status, verification_provider, identity_status, company_locked,
+            website_status, website_url, onboarding_step, onboarding_completed, member_since, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_started', 'manual_review', 'not_started', 0, 'not_requested', '', 1, 0, ?, ?)`
+        ).run(
+          vendorId,
+          userId,
+          data.role,
+          bizName,
+          slug,
+          `${firstName} ${lastName}`,
+          repRole,
+          normalizedEmail,
+          data.phone,
+          data.address || '',
+          data.city || 'Lagos',
+          data.state || 'Lagos',
+          data.country || 'Nigeria',
+          `${bizName} — Registered on TREMP.`,
+          String(new Date().getFullYear()),
+          now
+        );
+      }
+
+      await db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(
+        hashToken(rawToken),
+        userId,
+        sessionExpires,
+        now
+      );
+      await createNotification(
+        userId,
+        'Welcome to TREMP',
+        data.role === 'seeker'
+          ? 'Your Property Seeker account is ready. Save listings and send enquiries.'
+          : 'Complete your vendor onboarding, select a package (Basic is free), and start listing properties.',
+        data.role === 'seeker' ? '/seeker' : '/vendor/onboarding'
+      );
+      return true;
+    });
+
+    if (!registered) {
+      res.status(409).json({ error: 'An account with this email already exists.' });
+      return;
+    }
 
     setSessionCookie(req, res, rawToken);
-    const createdVendor = isVendorAccount ? getVendorByUserId(userId) : undefined;
+    const createdVendor = isVendorAccount ? await getVendorByUserId(userId) : undefined;
 
     res.status(201).json({
       token: rawToken,
@@ -487,14 +543,14 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/auth/verify-otp', requireAuth, (req: AuthedRequest, res) => {
+  routes.post('/auth/verify-otp', requireAuth, async (req: AuthedRequest, res) => {
     const otpSchema = z.object({ otp: z.string().trim().length(6) });
     const parsed = otpSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Enter the 6-digit verification code.' });
       return;
     }
-    const row = db.prepare('SELECT otp_code_hash, otp_expires_at FROM users WHERE id = ?').get(req.user!.id) as
+    const row = await db.prepare('SELECT otp_code_hash, otp_expires_at FROM users WHERE id = ?').get(req.user!.id) as
       | { otp_code_hash: string; otp_expires_at: string }
       | undefined;
 
@@ -511,18 +567,18 @@ export function createApiRouter() {
       return;
     }
 
-    db.prepare('UPDATE users SET email_verified = 1, otp_code_hash = ?, otp_expires_at = ? WHERE id = ?').run('', '', req.user!.id);
+    await db.prepare('UPDATE users SET email_verified = 1, otp_code_hash = ?, otp_expires_at = ? WHERE id = ?').run('', '', req.user!.id);
     res.json({ verified: true });
   });
 
-  router.post('/auth/resend-otp', requireAuth, (req: AuthedRequest, res) => {
+  routes.post('/auth/resend-otp', requireAuth, async (req: AuthedRequest, res) => {
     const otp = String(crypto.randomInt(100000, 999999));
     const otpExpires = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-    db.prepare('UPDATE users SET otp_code_hash = ?, otp_expires_at = ? WHERE id = ?').run(hashToken(otp), otpExpires, req.user!.id);
+    await db.prepare('UPDATE users SET otp_code_hash = ?, otp_expires_at = ? WHERE id = ?').run(hashToken(otp), otpExpires, req.user!.id);
     res.json({ sent: true, sandboxOtpPreview: otp });
   });
 
-  router.post('/auth/login', (req, res) => {
+  routes.post('/auth/login', async (req, res) => {
     const schema = z.object({
       email: z.string().trim().email(),
       password: z.string().min(1),
@@ -534,7 +590,7 @@ export function createApiRouter() {
       return;
     }
 
-    const row = db.prepare('SELECT * FROM users WHERE email = ?').get(parsed.data.email.toLowerCase()) as
+    const row = await db.prepare('SELECT * FROM users WHERE email = ?').get(parsed.data.email.toLowerCase()) as
       | Record<string, unknown>
       | undefined;
     if (!row || !verifyPassword(parsed.data.password, String(row.password_hash))) {
@@ -550,7 +606,7 @@ export function createApiRouter() {
     const now = new Date().toISOString();
     const ttlDays = parsed.data.rememberMe ? 30 : 1;
     const expires = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000).toISOString();
-    db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(
+    await db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(
       hashToken(rawToken),
       String(row.id),
       expires,
@@ -578,16 +634,16 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/auth/logout', (req: AuthedRequest, res) => {
+  routes.post('/auth/logout', async (req: AuthedRequest, res) => {
     const extracted = getSessionToken(req);
     if (extracted) {
-      db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(extracted.token));
+      await db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(extracted.token));
     }
     clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 
-  router.post('/auth/forgot-password', (req, res) => {
+  routes.post('/auth/forgot-password', async (req, res) => {
     const schema = z.object({ email: z.string().trim().email() });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -595,7 +651,7 @@ export function createApiRouter() {
       return;
     }
     const neutralMessage = 'If an account matches that email, a password reset instruction has been prepared.';
-    const row = db.prepare('SELECT id FROM users WHERE email = ?').get(parsed.data.email.toLowerCase()) as
+    const row = await db.prepare('SELECT id FROM users WHERE email = ?').get(parsed.data.email.toLowerCase()) as
       | { id: string }
       | undefined;
     if (!row) {
@@ -605,13 +661,15 @@ export function createApiRouter() {
     const rawResetToken = crypto.randomBytes(24).toString('hex');
     const now = new Date().toISOString();
     const expires = new Date(Date.now() + 30 * 60 * 1000).toISOString();
-    db.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').run(row.id);
-    db.prepare(
-      'INSERT INTO password_reset_tokens (token_hash, user_id, expires_at, used_at, created_at) VALUES (?, ?, ?, NULL, ?)'
-    ).run(hashToken(rawResetToken), row.id, expires, now);
+    await db.transaction(async () => {
+      await db.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').run(row.id);
+      await db.prepare(
+        'INSERT INTO password_reset_tokens (token_hash, user_id, expires_at, used_at, created_at) VALUES (?, ?, ?, NULL, ?)'
+      ).run(hashToken(rawResetToken), row.id, expires, now);
+    });
 
     // Outbound email is not connected in this environment; expose reset token only under explicit dev flag
-    const allowDevReset = process.env.NODE_ENV !== 'production' || process.env.ALLOW_DEV_PASSWORD_RESET !== 'false';
+    const allowDevReset = process.env.NODE_ENV !== 'production' || process.env.ALLOW_DEV_PASSWORD_RESET === 'true';
     res.json({
       sent: true,
       message: neutralMessage,
@@ -625,7 +683,7 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/auth/reset-password', (req, res) => {
+  routes.post('/auth/reset-password', async (req, res) => {
     const tokenSchema = z.object({
       token: z.string().trim().min(16).max(160),
       newPassword: z.string().min(8).max(128),
@@ -633,7 +691,7 @@ export function createApiRouter() {
     const parsedToken = tokenSchema.safeParse(req.body);
     if (parsedToken.success) {
       const tokenHash = hashToken(parsedToken.data.token);
-      const row = db
+      const row = await db
         .prepare('SELECT user_id, expires_at, used_at FROM password_reset_tokens WHERE token_hash = ?')
         .get(tokenHash) as { user_id: string; expires_at: string; used_at: string | null } | undefined;
 
@@ -643,13 +701,15 @@ export function createApiRouter() {
       }
 
       const now = new Date().toISOString();
-      db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(
-        hashPassword(parsedToken.data.newPassword),
-        row.user_id
-      );
-      db.prepare('UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ?').run(now, tokenHash);
-      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.user_id);
-      createNotification(row.user_id, 'Password Changed', 'Your account password was reset successfully.', '/login');
+      await db.transaction(async () => {
+        await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(
+          hashPassword(parsedToken.data.newPassword),
+          row.user_id
+        );
+        await db.prepare('UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ?').run(now, tokenHash);
+        await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.user_id);
+        await createNotification(row.user_id, 'Password Changed', 'Your account password was reset successfully.', '/login');
+      });
       res.json({ reset: true });
       return;
     }
@@ -657,7 +717,7 @@ export function createApiRouter() {
     res.status(400).json({ error: 'Valid reset token and new password (minimum 8 characters) are required.' });
   });
 
-  router.post('/auth/change-password', requireAuth, (req: AuthedRequest, res) => {
+  routes.post('/auth/change-password', requireAuth, async (req: AuthedRequest, res) => {
     const schema = z.object({
       currentPassword: z.string().min(1),
       newPassword: z.string().min(8).max(128),
@@ -667,27 +727,29 @@ export function createApiRouter() {
       res.status(400).json({ error: 'Current password and new password (minimum 8 characters) are required.' });
       return;
     }
-    const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user!.id) as
+    const row = await db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user!.id) as
       | { password_hash: string }
       | undefined;
     if (!row || !verifyPassword(parsed.data.currentPassword, row.password_hash)) {
       res.status(400).json({ error: 'Your current password is incorrect.' });
       return;
     }
-    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(
-      hashPassword(parsed.data.newPassword),
-      req.user!.id
-    );
-    createNotification(
-      req.user!.id,
-      'Password Updated',
-      'Your TREMP account password was updated successfully.',
-      '/account/profile'
-    );
+    await db.transaction(async () => {
+      await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(
+        hashPassword(parsed.data.newPassword),
+        req.user!.id
+      );
+      await createNotification(
+        req.user!.id,
+        'Password Updated',
+        'Your TREMP account password was updated successfully.',
+        '/account/profile'
+      );
+    });
     res.json({ updated: true });
   });
 
-  router.patch('/auth/account-type', requireAuth, (req: AuthedRequest, res) => {
+  routes.patch('/auth/account-type', requireAuth, async (req: AuthedRequest, res) => {
     const schema = z.object({
       role: z.enum(['seeker', 'owner', 'estate_agent', 'developer']),
     });
@@ -697,7 +759,7 @@ export function createApiRouter() {
       return;
     }
     const nextRole = parsed.data.role;
-    const existingVendor = getVendorByUserId(req.user!.id);
+    const existingVendor = await getVendorByUserId(req.user!.id);
     if (
       existingVendor &&
       (Boolean(existingVendor.company_locked) || isVerifiedStatus(existingVendor.verification_status)) &&
@@ -709,69 +771,71 @@ export function createApiRouter() {
       return;
     }
 
-    db.prepare('UPDATE users SET role = ? WHERE id = ?').run(nextRole, req.user!.id);
+    await db.transaction(async () => {
+      await db.prepare('UPDATE users SET role = ? WHERE id = ?').run(nextRole, req.user!.id);
 
-    if (nextRole !== 'seeker') {
-      if (existingVendor) {
-        db.prepare('UPDATE vendor_profiles SET entity_type = ? WHERE user_id = ?').run(nextRole, req.user!.id);
-      } else {
-        const now = new Date().toISOString();
-        const suffix = nextRole === 'estate_agent' ? ' Realty' : nextRole === 'developer' ? ' Developments' : ' Properties';
-        const bizName = `${req.user!.firstName} ${req.user!.lastName}${suffix}`.trim();
-        const slug = `${sanitizeSlug(bizName) || req.user!.id}-${crypto.randomBytes(2).toString('hex')}`;
-        const vendorId = `vnd_${crypto.randomUUID().slice(0, 10)}`;
-        const repRole = nextRole === 'estate_agent' ? 'Estate Agent / Principal Broker' : nextRole === 'developer' ? 'Property Developer' : 'Property Owner';
-        db.prepare(
-          `INSERT INTO vendor_profiles (
-            id, user_id, entity_type, business_name, slug, representative_name, representative_role,
-            business_email, business_phone, address, city, state, country, bio,
-            verification_status, verification_provider, identity_status, company_locked,
-            website_status, website_url, onboarding_step, onboarding_completed, member_since, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', 'Nigeria', ?, 'not_started', 'manual_review', 'not_started', 0, 'not_requested', '', 2, 0, ?, ?)`
-        ).run(
-          vendorId,
-          req.user!.id,
-          nextRole,
-          bizName,
-          slug,
-          `${req.user!.firstName} ${req.user!.lastName}`.trim(),
-          repRole,
-          req.user!.email,
-          req.user!.phone,
-          `${bizName} — Registered on TREMP.`,
-          String(new Date().getFullYear()),
-          now
-        );
+      if (nextRole !== 'seeker') {
+        if (existingVendor) {
+          await db.prepare('UPDATE vendor_profiles SET entity_type = ? WHERE user_id = ?').run(nextRole, req.user!.id);
+        } else {
+          const now = new Date().toISOString();
+          const suffix = nextRole === 'estate_agent' ? ' Realty' : nextRole === 'developer' ? ' Developments' : ' Properties';
+          const bizName = `${req.user!.firstName} ${req.user!.lastName}${suffix}`.trim();
+          const slug = `${sanitizeSlug(bizName) || req.user!.id}-${crypto.randomBytes(2).toString('hex')}`;
+          const vendorId = `vnd_${crypto.randomUUID().slice(0, 10)}`;
+          const repRole = nextRole === 'estate_agent' ? 'Estate Agent / Principal Broker' : nextRole === 'developer' ? 'Property Developer' : 'Property Owner';
+          await db.prepare(
+            `INSERT INTO vendor_profiles (
+              id, user_id, entity_type, business_name, slug, representative_name, representative_role,
+              business_email, business_phone, address, city, state, country, bio,
+              verification_status, verification_provider, identity_status, company_locked,
+              website_status, website_url, onboarding_step, onboarding_completed, member_since, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', 'Nigeria', ?, 'not_started', 'manual_review', 'not_started', 0, 'not_requested', '', 2, 0, ?, ?)`
+          ).run(
+            vendorId,
+            req.user!.id,
+            nextRole,
+            bizName,
+            slug,
+            `${req.user!.firstName} ${req.user!.lastName}`.trim(),
+            repRole,
+            req.user!.email,
+            req.user!.phone,
+            `${bizName} — Registered on TREMP.`,
+            String(new Date().getFullYear()),
+            now
+          );
+        }
       }
-    }
 
-    const labelMap: Record<string, string> = {
-      seeker: 'Property Seeker',
-      owner: 'Owner',
-      estate_agent: 'Estate Agent',
-      developer: 'Developer',
-    };
-    createNotification(
-      req.user!.id,
-      'Account Type Updated',
-      `Your account is now set to ${labelMap[nextRole]}. Your saved data and history have been preserved.`,
-      nextRole === 'seeker' ? '/seeker' : '/vendor'
-    );
-    const updatedVendor = getVendorByUserId(req.user!.id);
+      const labelMap: Record<string, string> = {
+        seeker: 'Property Seeker',
+        owner: 'Owner',
+        estate_agent: 'Estate Agent',
+        developer: 'Developer',
+      };
+      await createNotification(
+        req.user!.id,
+        'Account Type Updated',
+        `Your account is now set to ${labelMap[nextRole]}. Your saved data and history have been preserved.`,
+        nextRole === 'seeker' ? '/seeker' : '/vendor'
+      );
+    });
+    const updatedVendor = await getVendorByUserId(req.user!.id);
     res.json({ updated: true, role: nextRole, vendorProfile: updatedVendor ? mapVendorRow(updatedVendor) : null });
   });
 
   // Admin status & first-run claim / passcode authentication
-  router.get('/auth/admin-status', (_req, res) => {
+  routes.get('/auth/admin-status', async (_req, res) => {
     const envPass = getAdminPasscodeFromEnv();
-    const bootstrapRow = db.prepare('SELECT id FROM admin_bootstrap LIMIT 1').get() as { id: string } | undefined;
+    const bootstrapRow = await db.prepare('SELECT id FROM admin_bootstrap LIMIT 1').get() as { id: string } | undefined;
     res.json({
       envConfigured: Boolean(envPass),
       claimed: Boolean(bootstrapRow),
     });
   });
 
-  router.post('/auth/admin-access', (req, res) => {
+  routes.post('/auth/admin-access', async (req, res) => {
     const schema = z.object({
       email: z.string().trim().email().default('admin@trem.ng'),
       passcode: z.string().min(8).max(128),
@@ -785,106 +849,112 @@ export function createApiRouter() {
     }
 
     const envPass = getAdminPasscodeFromEnv();
-    const bootstrapRow = db.prepare('SELECT * FROM admin_bootstrap LIMIT 1').get() as
-      | { id: string; passcode_hash: string; claimed_by_user_id: string }
-      | undefined;
-
     const now = new Date().toISOString();
-    let adminUserId = '';
+    const result = await db.transaction(async () => {
+      await db.query('SELECT pg_advisory_xact_lock($1)', [724523019]);
+      const bootstrapRow = await db.prepare('SELECT * FROM admin_bootstrap LIMIT 1').get() as
+        | { id: string; passcode_hash: string; claimed_by_user_id: string }
+        | undefined;
+      let adminUserId = '';
 
-    if (envPass) {
-      // Configured environment secret overrides any claimed fallback
-      const envBuf = Buffer.from(envPass, 'utf8');
-      const reqBuf = Buffer.from(parsed.data.passcode, 'utf8');
-      if (envBuf.length !== reqBuf.length || !crypto.timingSafeEqual(envBuf, reqBuf)) {
-        res.status(401).json({ error: 'Invalid administrator passcode.' });
-        return;
-      }
-      const existingAdmin = db.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").get() as { id: string } | undefined;
-      if (existingAdmin) {
-        adminUserId = existingAdmin.id;
-      } else {
+      if (envPass) {
+        const envBuf = Buffer.from(envPass, 'utf8');
+        const reqBuf = Buffer.from(parsed.data.passcode, 'utf8');
+        if (envBuf.length !== reqBuf.length || !crypto.timingSafeEqual(envBuf, reqBuf)) {
+          return { error: 'Invalid administrator passcode.' };
+        }
+        const existingAdmin = await db.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").get() as
+          | { id: string }
+          | undefined;
+        if (existingAdmin) {
+          adminUserId = existingAdmin.id;
+        } else {
+          adminUserId = `usr_admin_${crypto.randomUUID().slice(0, 8)}`;
+          await db.prepare(
+            `INSERT INTO users (id, email, password_hash, first_name, last_name, phone, role, status, email_verified, created_at)
+             VALUES (?, ?, ?, ?, ?, '+2348008736732', 'admin', 'active', 1, ?)`
+          ).run(
+            adminUserId,
+            parsed.data.email.toLowerCase(),
+            hashPassword(crypto.randomBytes(24).toString('hex')),
+            parsed.data.firstName || 'TREMP',
+            parsed.data.lastName || 'Administrator',
+            now
+          );
+        }
+      } else if (!bootstrapRow) {
         adminUserId = `usr_admin_${crypto.randomUUID().slice(0, 8)}`;
-        db.prepare(
+        const passHash = hashPassword(parsed.data.passcode);
+        await db.prepare(
           `INSERT INTO users (id, email, password_hash, first_name, last_name, phone, role, status, email_verified, created_at)
            VALUES (?, ?, ?, ?, ?, '+2348008736732', 'admin', 'active', 1, ?)`
         ).run(
           adminUserId,
           parsed.data.email.toLowerCase(),
-          hashPassword(crypto.randomBytes(24).toString('hex')),
+          passHash,
           parsed.data.firstName || 'TREMP',
           parsed.data.lastName || 'Administrator',
           now
         );
+        await db.prepare('INSERT INTO admin_bootstrap (id, passcode_hash, claimed_by_user_id, created_at) VALUES (?, ?, ?, ?)').run(
+          'primary',
+          passHash,
+          adminUserId,
+          now
+        );
+        await writeAuditLog(adminUserId, 'admin', 'ADMIN_BOOTSTRAP_CLAIMED', 'admin_bootstrap', 'primary', 'Initial administrator console claimed');
+      } else {
+        if (!verifyPassword(parsed.data.passcode, bootstrapRow.passcode_hash)) {
+          return { error: 'Invalid administrator passcode.' };
+        }
+        adminUserId = bootstrapRow.claimed_by_user_id;
       }
-    } else if (!bootstrapRow) {
-      // First-run atomic bootstrap claim
-      adminUserId = `usr_admin_${crypto.randomUUID().slice(0, 8)}`;
-      const passHash = hashPassword(parsed.data.passcode);
-      db.prepare(
-        `INSERT INTO users (id, email, password_hash, first_name, last_name, phone, role, status, email_verified, created_at)
-         VALUES (?, ?, ?, ?, ?, '+2348008736732', 'admin', 'active', 1, ?)`
-      ).run(
+
+      const adminRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(adminUserId) as Record<string, unknown> | undefined;
+      if (!adminRow) throw new Error('Administrator user record is missing.');
+      const rawToken = generateToken();
+      const expires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      await db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(
+        hashToken(rawToken),
         adminUserId,
-        parsed.data.email.toLowerCase(),
-        passHash,
-        parsed.data.firstName || 'TREMP',
-        parsed.data.lastName || 'Administrator',
+        expires,
         now
       );
-      db.prepare('INSERT INTO admin_bootstrap (id, passcode_hash, claimed_by_user_id, created_at) VALUES (?, ?, ?, ?)').run(
-        'primary',
-        passHash,
-        adminUserId,
-        now
-      );
-      writeAuditLog(adminUserId, 'admin', 'ADMIN_BOOTSTRAP_CLAIMED', 'admin_bootstrap', 'primary', 'Initial administrator console claimed');
-    } else {
-      // Verify against claimed bootstrap hash
-      if (!verifyPassword(parsed.data.passcode, bootstrapRow.passcode_hash)) {
-        res.status(401).json({ error: 'Invalid administrator passcode.' });
-        return;
-      }
-      adminUserId = bootstrapRow.claimed_by_user_id;
+      return { adminRow, rawToken };
+    });
+
+    if ('error' in result) {
+      res.status(401).json({ error: result.error });
+      return;
     }
 
-    const adminRow = db.prepare('SELECT * FROM users WHERE id = ?').get(adminUserId) as Record<string, unknown>;
-    const rawToken = generateToken();
-    const expires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-    db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(
-      hashToken(rawToken),
-      adminUserId,
-      expires,
-      now
-    );
-
-    setSessionCookie(req, res, rawToken);
+    setSessionCookie(req, res, result.rawToken);
 
     res.json({
-      token: rawToken,
+      token: result.rawToken,
       user: {
-        id: String(adminRow.id),
-        email: String(adminRow.email),
-        firstName: String(adminRow.first_name),
-        lastName: String(adminRow.last_name),
-        phone: String(adminRow.phone),
+        id: String(result.adminRow.id),
+        email: String(result.adminRow.email),
+        firstName: String(result.adminRow.first_name),
+        lastName: String(result.adminRow.last_name),
+        phone: String(result.adminRow.phone),
         role: 'admin',
-        status: String(adminRow.status),
+        status: String(result.adminRow.status),
         emailVerified: true,
-        createdAt: String(adminRow.created_at),
+        createdAt: String(result.adminRow.created_at),
       },
     });
   });
 
-  router.get('/auth/me', requireAuth, (req: AuthedRequest, res) => {
+  routes.get('/auth/me', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
-    const vendorRow = getVendorByUserId(user.id);
-    const subscription = vendorRow ? getActiveSubscription(String(vendorRow.id)) : null;
-    const unreadRow = db
-      .prepare('SELECT COUNT(*) as count FROM notifications WHERE user_id = ? AND is_read = 0')
+    const vendorRow = await getVendorByUserId(user.id);
+    const subscription = vendorRow ? await getActiveSubscription(String(vendorRow.id)) : null;
+    const unreadRow = await db
+      .prepare('SELECT COUNT(*)::INTEGER as count FROM notifications WHERE user_id = ? AND is_read = 0')
       .get(user.id) as { count: number };
 
-    const savedRows = db
+    const savedRows = await db
       .prepare('SELECT property_id FROM saved_properties WHERE user_id = ?')
       .all(user.id) as Array<{ property_id: string }>;
 
@@ -897,7 +967,7 @@ export function createApiRouter() {
     });
   });
 
-  router.patch('/auth/profile', requireAuth, (req: AuthedRequest, res) => {
+  routes.patch('/auth/profile', requireAuth, async (req: AuthedRequest, res) => {
     const schema = z.object({
       firstName: z.string().trim().min(2).max(60).optional(),
       lastName: z.string().trim().min(1).max(60).optional(),
@@ -912,7 +982,7 @@ export function createApiRouter() {
       return;
     }
     const d = parsed.data;
-    db.prepare(
+    await db.prepare(
       `UPDATE users SET
         first_name = COALESCE(?, first_name),
         last_name = COALESCE(?, last_name),
@@ -930,7 +1000,7 @@ export function createApiRouter() {
       d.onboardingCompleted !== undefined ? (d.onboardingCompleted ? 1 : 0) : null,
       req.user!.id
     );
-    const updatedRow = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user!.id) as Record<string, unknown>;
+    const updatedRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user!.id) as Record<string, unknown>;
     res.json({
       updated: true,
       user: {
@@ -954,7 +1024,7 @@ export function createApiRouter() {
   // PUBLIC MARKETPLACE & DISCOVERY
   // ==========================================
 
-  router.get('/public/properties', (req, res) => {
+  routes.get('/public/properties', async (req, res) => {
     const q = String(req.query.q || '').trim().toLowerCase();
     const category = String(req.query.category || 'all').trim();
     const purpose = String(req.query.purpose || 'all').trim();
@@ -1000,7 +1070,7 @@ export function createApiRouter() {
       params.push(beds);
     }
     if (guests > 0) {
-      where.push("COALESCE(CAST(json_extract(p.shortlet_details_json, '$.maxGuests') AS INTEGER), 0) >= ?");
+      where.push("COALESCE((p.shortlet_details_json::jsonb ->> 'maxGuests')::INTEGER, 0) >= ?");
       params.push(guests);
     }
     if (minPrice > 0) {
@@ -1021,9 +1091,9 @@ export function createApiRouter() {
     if (sort === 'price_desc') orderSql = 'p.price_ngn DESC';
     if (sort === 'newest') orderSql = 'p.created_at DESC';
 
-    const countRow = db
+    const countRow = await db
       .prepare(
-        `SELECT COUNT(*) as total
+        `SELECT COUNT(*)::INTEGER as total
          FROM properties p
          JOIN vendor_profiles v ON v.id = p.vendor_id
          WHERE ${whereSql}`
@@ -1031,7 +1101,7 @@ export function createApiRouter() {
       .get(...params) as { total: number };
 
     const offset = (page - 1) * limit;
-    const rows = db
+    const rows = await db
       .prepare(
         `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug, v.entity_type as vendor_entity_type,
                 v.verification_status as vendor_verification_status, v.rating as vendor_rating,
@@ -1045,17 +1115,17 @@ export function createApiRouter() {
       )
       .all(...params, limit, offset) as Record<string, unknown>[];
 
-    const categoryCounts = db
+    const categoryCounts = await db
       .prepare(
-        `SELECT category, COUNT(*) as count
+        `SELECT category, COUNT(*)::INTEGER as count
          FROM properties WHERE status = 'published'
          GROUP BY category`
       )
       .all() as { category: string; count: number }[];
 
-    const purposeCounts = db
+    const purposeCounts = await db
       .prepare(
-        `SELECT purpose, COUNT(*) as count
+        `SELECT purpose, COUNT(*)::INTEGER as count
          FROM properties WHERE status = 'published'
          GROUP BY purpose`
       )
@@ -1094,9 +1164,9 @@ export function createApiRouter() {
     });
   });
 
-  router.get('/public/properties/:idOrRef', (req: AuthedRequest, res) => {
+  routes.get('/public/properties/:idOrRef', async (req: AuthedRequest, res) => {
     const key = req.params.idOrRef;
-    const row = db
+    const row = await db
       .prepare(
         `SELECT p.*, v.user_id as vendor_user_id, v.business_name as vendor_name, v.slug as vendor_slug,
                 v.entity_type as vendor_entity_type,
@@ -1118,7 +1188,7 @@ export function createApiRouter() {
     }
 
     if (row.status !== 'published') {
-      const authed = resolveUser(req);
+      const authed = await resolveUser(req);
       const isOwner = authed && String(row.vendor_user_id) === authed.id;
       const isAdmin = authed && authed.role === 'admin';
       if (!isOwner && !isAdmin) {
@@ -1128,10 +1198,10 @@ export function createApiRouter() {
     }
 
     if (row.status === 'published') {
-      db.prepare('UPDATE properties SET views_count = views_count + 1 WHERE id = ?').run(String(row.id));
+      await db.prepare('UPDATE properties SET views_count = views_count + 1 WHERE id = ?').run(String(row.id));
     }
 
-    const similarRows = db
+    const similarRows = await db
       .prepare(
         `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug, v.entity_type as vendor_entity_type,
                 v.verification_status as vendor_verification_status, v.rating as vendor_rating,
@@ -1145,8 +1215,8 @@ export function createApiRouter() {
       )
       .all(String(row.id), String(row.category), String(row.state)) as Record<string, unknown>[];
 
-    const listingCount = db
-      .prepare("SELECT COUNT(*) as count FROM properties WHERE vendor_id = ? AND status = 'published'")
+    const listingCount = await db
+      .prepare("SELECT COUNT(*)::INTEGER as count FROM properties WHERE vendor_id = ? AND status = 'published'")
       .get(String(row.vendor_id)) as { count: number };
 
     res.json({
@@ -1171,11 +1241,11 @@ export function createApiRouter() {
     });
   });
 
-  router.get('/public/agencies', (_req, res) => {
-    const rows = db
+  routes.get('/public/agencies', async (_req, res) => {
+    const rows = await db
       .prepare(
         `SELECT v.*, u.phone,
-                (SELECT COUNT(*) FROM properties p WHERE p.vendor_id = v.id AND p.status = 'published') as active_listings
+                (SELECT COUNT(*)::INTEGER FROM properties p WHERE p.vendor_id = v.id AND p.status = 'published') as active_listings
          FROM vendor_profiles v
          JOIN users u ON u.id = v.user_id
          ORDER BY v.verification_status IN ('verified', 'approved') DESC, v.rating DESC`
@@ -1203,8 +1273,8 @@ export function createApiRouter() {
     });
   });
 
-  router.get('/public/agencies/:slug', (req, res) => {
-    const vendor = db
+  routes.get('/public/agencies/:slug', async (req, res) => {
+    const vendor = await db
       .prepare(
         `SELECT v.*, u.phone, u.email
          FROM vendor_profiles v
@@ -1218,7 +1288,7 @@ export function createApiRouter() {
       return;
     }
 
-    const properties = db
+    const properties = await db
       .prepare(
         `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug, v.entity_type as vendor_entity_type,
                 v.verification_status as vendor_verification_status, v.rating as vendor_rating,
@@ -1231,7 +1301,7 @@ export function createApiRouter() {
       )
       .all(String(vendor.id)) as Record<string, unknown>[];
 
-    const team = db
+    const team = await db
       .prepare('SELECT * FROM agency_team_members WHERE vendor_id = ?')
       .all(String(vendor.id)) as Record<string, unknown>[];
 
@@ -1279,7 +1349,7 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/public/enquiries', (req: AuthedRequest, res) => {
+  routes.post('/public/enquiries', async (req: AuthedRequest, res) => {
     const schema = z.object({
       propertyId: z.string().trim().optional().nullable(),
       vendorId: z.string().trim().min(1),
@@ -1301,59 +1371,70 @@ export function createApiRouter() {
     }
 
     const data = parsed.data;
-    const vendorRow = db.prepare('SELECT id, user_id, business_name FROM vendor_profiles WHERE id = ?').get(data.vendorId) as
+    const vendorRow = await db.prepare('SELECT id, user_id, business_name FROM vendor_profiles WHERE id = ?').get(data.vendorId) as
       | { id: string; user_id: string; business_name: string }
       | undefined;
     if (!vendorRow) {
       res.status(404).json({ error: 'Target vendor or agency not found.' });
       return;
     }
+    if (data.propertyId) {
+      const property = await db
+        .prepare("SELECT id FROM properties WHERE id = ? AND vendor_id = ? AND status = 'published'")
+        .get(data.propertyId, data.vendorId);
+      if (!property) {
+        res.status(404).json({ error: 'Published property not found for this vendor.' });
+        return;
+      }
+    }
 
-    const authed = resolveUser(req);
+    const authed = await resolveUser(req);
     const id = `enq_${crypto.randomUUID().slice(0, 10)}`;
     const now = new Date().toISOString();
 
-    db.prepare(
-      `INSERT INTO enquiries (
-        id, property_id, vendor_id, seeker_id, full_name, email, phone,
-        enquiry_type, inspection_date, inspection_session, tour_preference, purpose, message, budget_note, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)`
-    ).run(
-      id,
-      data.propertyId || null,
-      data.vendorId,
-      authed?.id || null,
-      data.fullName,
-      data.email.toLowerCase(),
-      data.phone,
-      data.enquiryType,
-      data.inspectionDate || '',
-      data.inspectionSession || '',
-      data.tourPreference || '',
-      data.purpose || 'Purchase / Acquire',
-      data.message || '',
-      data.budgetNote || '',
-      now
-    );
+    await db.transaction(async () => {
+      await db.prepare(
+        `INSERT INTO enquiries (
+          id, property_id, vendor_id, seeker_id, full_name, email, phone,
+          enquiry_type, inspection_date, inspection_session, tour_preference, purpose, message, budget_note, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)`
+      ).run(
+        id,
+        data.propertyId || null,
+        data.vendorId,
+        authed?.id || null,
+        data.fullName,
+        data.email.toLowerCase(),
+        data.phone,
+        data.enquiryType,
+        data.inspectionDate || '',
+        data.inspectionSession || '',
+        data.tourPreference || '',
+        data.purpose || 'Purchase / Acquire',
+        data.message || '',
+        data.budgetNote || '',
+        now
+      );
 
-    createNotification(
-      vendorRow.user_id,
-      `New ${data.enquiryType === 'inspection' ? 'Inspection Booking' : 'Buyer Inquiry'}`,
-      `${data.fullName} submitted an enquiry (${data.phone}).`,
-      '/vendor/leads'
-    );
+      await createNotification(
+        vendorRow.user_id,
+        `New ${data.enquiryType === 'inspection' ? 'Inspection Booking' : 'Buyer Inquiry'}`,
+        `${data.fullName} submitted an enquiry (${data.phone}).`,
+        '/vendor/leads'
+      );
+    });
 
     res.status(201).json({ id, status: 'new', createdAt: now });
   });
 
-  router.post('/public/newsletter', (req, res) => {
+  routes.post('/public/newsletter', async (req, res) => {
     const schema = z.object({ email: z.string().trim().email().max(120) });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Enter a valid email address.' });
       return;
     }
-    db.prepare('INSERT OR IGNORE INTO newsletter_subscribers (email, created_at) VALUES (?, ?)').run(
+    await db.prepare('INSERT INTO newsletter_subscribers (email, created_at) VALUES (?, ?) ON CONFLICT DO NOTHING').run(
       parsed.data.email.toLowerCase(),
       new Date().toISOString()
     );
@@ -1364,8 +1445,8 @@ export function createApiRouter() {
   // SEEKER EXPERIENCE
   // ==========================================
 
-  router.get('/seeker/saved', requireAuth, (req: AuthedRequest, res) => {
-    const rows = db
+  routes.get('/seeker/saved', requireAuth, async (req: AuthedRequest, res) => {
+    const rows = await db
       .prepare(
         `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug,
                 v.verification_status as vendor_verification_status, v.rating as vendor_rating,
@@ -1382,21 +1463,21 @@ export function createApiRouter() {
     res.json({ saved: rows.map(mapPropertyRow) });
   });
 
-  router.post('/seeker/saved/:propertyId', requireAuth, (req: AuthedRequest, res) => {
-    const prop = db.prepare('SELECT id FROM properties WHERE id = ?').get(req.params.propertyId);
+  routes.post('/seeker/saved/:propertyId', requireAuth, async (req: AuthedRequest, res) => {
+    const prop = await db.prepare('SELECT id FROM properties WHERE id = ?').get(req.params.propertyId);
     if (!prop) {
       res.status(404).json({ error: 'Property not found.' });
       return;
     }
-    const exists = db
+    const exists = await db
       .prepare('SELECT 1 FROM saved_properties WHERE user_id = ? AND property_id = ?')
       .get(req.user!.id, req.params.propertyId);
 
     if (exists) {
-      db.prepare('DELETE FROM saved_properties WHERE user_id = ? AND property_id = ?').run(req.user!.id, req.params.propertyId);
+      await db.prepare('DELETE FROM saved_properties WHERE user_id = ? AND property_id = ?').run(req.user!.id, req.params.propertyId);
       res.json({ saved: false });
     } else {
-      db.prepare('INSERT INTO saved_properties (user_id, property_id, created_at) VALUES (?, ?, ?)').run(
+      await db.prepare('INSERT INTO saved_properties (user_id, property_id, created_at) VALUES (?, ?, ?)').run(
         req.user!.id,
         req.params.propertyId,
         new Date().toISOString()
@@ -1405,8 +1486,8 @@ export function createApiRouter() {
     }
   });
 
-  router.get('/seeker/enquiries', requireAuth, (req: AuthedRequest, res) => {
-    const rows = db
+  routes.get('/seeker/enquiries', requireAuth, async (req: AuthedRequest, res) => {
+    const rows = await db
       .prepare(
         `SELECT e.*, p.title as property_title, p.ref_code as property_ref, v.business_name as vendor_name
          FROM enquiries e
@@ -1444,23 +1525,23 @@ export function createApiRouter() {
   // VENDOR & AGENCY WORKSPACE + 9-STEP WIZARD
   // ==========================================
 
-  router.get('/vendor/overview', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.get('/vendor/overview', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
     const vendorId = String(vendor.id);
-    const subscription = getActiveSubscription(vendorId);
+    const subscription = await getActiveSubscription(vendorId);
 
-    const props = db
+    const props = await db
       .prepare(
-        `SELECT p.*, (SELECT COUNT(*) FROM enquiries e WHERE e.property_id = p.id) as inquiries_count
+        `SELECT p.*, (SELECT COUNT(*)::INTEGER FROM enquiries e WHERE e.property_id = p.id) as inquiries_count
          FROM properties p WHERE p.vendor_id = ? ORDER BY p.updated_at DESC`
       )
       .all(vendorId) as Record<string, unknown>[];
 
-    const leads = db
+    const leads = await db
       .prepare(
         `SELECT e.*, p.title as property_title, p.ref_code as property_ref
          FROM enquiries e
@@ -1470,15 +1551,15 @@ export function createApiRouter() {
       )
       .all(vendorId) as Record<string, unknown>[];
 
-    const activePromos = db
+    const activePromos = await db
       .prepare(
-        "SELECT COUNT(DISTINCT property_id) as count FROM property_promotions WHERE vendor_id = ? AND status = 'active' AND (expires_at IS NULL OR expires_at = '' OR expires_at > ?)"
+        "SELECT COUNT(DISTINCT property_id)::INTEGER as count FROM property_promotions WHERE vendor_id = ? AND status = 'active' AND (expires_at IS NULL OR expires_at = '' OR expires_at > ?)"
       )
       .get(vendorId, new Date().toISOString()) as { count: number };
 
     const totalViews = props.reduce((sum, p) => sum + Number(p.views_count || 0), 0);
     const totalValueNgn = props.filter((p) => p.status === 'published').reduce((sum, p) => sum + Number(p.price_ngn || 0), 0);
-    const totalLeads = db.prepare('SELECT COUNT(*) as count FROM enquiries WHERE vendor_id = ?').get(vendorId) as { count: number };
+    const totalLeads = await db.prepare('SELECT COUNT(*)::INTEGER as count FROM enquiries WHERE vendor_id = ?').get(vendorId) as { count: number };
 
     const activePlan = subscription ? SUBSCRIPTION_PLANS[subscription.planCode] : SUBSCRIPTION_PLANS.basic;
 
@@ -1525,17 +1606,17 @@ export function createApiRouter() {
     });
   });
 
-  router.get('/vendor/properties', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.get('/vendor/properties', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
-    const rows = db
+    const rows = await db
       .prepare(
         `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug, v.entity_type as vendor_entity_type,
                 v.verification_status as vendor_verification_status,
-                (SELECT COUNT(*) FROM enquiries e WHERE e.property_id = p.id) as inquiries_count
+                (SELECT COUNT(*)::INTEGER FROM enquiries e WHERE e.property_id = p.id) as inquiries_count
          FROM properties p
          JOIN vendor_profiles v ON v.id = p.vendor_id
          WHERE p.vendor_id = ?
@@ -1546,13 +1627,13 @@ export function createApiRouter() {
     res.json({ properties: rows.map(mapPropertyRow) });
   });
 
-  router.get('/vendor/properties/:id', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.get('/vendor/properties/:id', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
-    const row = db
+    const row = await db
       .prepare(
         `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug, v.verification_status as vendor_verification_status
          FROM properties p
@@ -1640,8 +1721,8 @@ export function createApiRouter() {
     return Math.min(100, score);
   }
 
-  router.post('/vendor/properties', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.post('/vendor/properties', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
@@ -1655,7 +1736,7 @@ export function createApiRouter() {
 
     const data = parsed.data;
     const vendorId = String(vendor.id);
-    const sub = getActiveSubscription(vendorId);
+    const sub = await getActiveSubscription(vendorId);
 
     if (data.submitForReview) {
       if (!sub) {
@@ -1666,8 +1747,8 @@ export function createApiRouter() {
       }
       const plan = SUBSCRIPTION_PLANS[sub.planCode];
       if (plan.maxListings !== null) {
-        const activeCount = db
-          .prepare("SELECT COUNT(*) as count FROM properties WHERE vendor_id = ? AND status IN ('published', 'pending_review')")
+        const activeCount = await db
+          .prepare("SELECT COUNT(*)::INTEGER as count FROM properties WHERE vendor_id = ? AND status IN ('published', 'pending_review')")
           .get(vendorId) as { count: number };
         if (activeCount.count >= plan.maxListings) {
           res.status(403).json({
@@ -1695,7 +1776,7 @@ export function createApiRouter() {
         ? JSON.stringify(data.shortletDetails)
         : null;
 
-    db.prepare(
+    await db.prepare(
       `INSERT INTO properties (
         id, ref_code, vendor_id, title, slug, purpose, category, subcategory, description,
         price_ngn, price_usd, price_unit, shortlet_details_json, address, building_number, corridor, lga, city, state, country,
@@ -1746,17 +1827,17 @@ export function createApiRouter() {
       now
     );
 
-    const created = db.prepare('SELECT * FROM properties WHERE id = ?').get(id) as Record<string, unknown>;
+    const created = await db.prepare('SELECT * FROM properties WHERE id = ?').get(id) as Record<string, unknown>;
     res.status(201).json({ property: mapPropertyRow(created) });
   });
 
-  router.patch('/vendor/properties/:id', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.patch('/vendor/properties/:id', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
-    const existing = db.prepare('SELECT * FROM properties WHERE id = ?').get(req.params.id) as Record<string, unknown> | undefined;
+    const existing = await db.prepare('SELECT * FROM properties WHERE id = ?').get(req.params.id) as Record<string, unknown> | undefined;
     if (!existing || String(existing.vendor_id) !== String(vendor.id)) {
       res.status(403).json({ error: 'You do not have permission to edit this property.' });
       return;
@@ -1767,13 +1848,15 @@ export function createApiRouter() {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid update fields.' });
       return;
     }
-    const d = parsed.data;
+    const d = Object.fromEntries(
+      Object.entries(parsed.data).filter(([key]) => Object.prototype.hasOwnProperty.call(req.body, key))
+    ) as Partial<z.infer<typeof propertyWriteSchema>>;
     const priceNgn = d.priceNgn !== undefined ? Math.round(d.priceNgn) : Number(existing.price_ngn);
     const now = new Date().toISOString();
 
     let nextStatus = String(existing.status);
     if (d.submitForReview && existing.status !== 'published' && existing.status !== 'pending_review') {
-      const sub = getActiveSubscription(String(vendor.id));
+      const sub = await getActiveSubscription(String(vendor.id));
       if (!sub) {
         res.status(403).json({
           error: 'Activate the free Founding Vendor (Basic) plan or upgrade to Standard / Premium to submit listings.',
@@ -1782,8 +1865,8 @@ export function createApiRouter() {
       }
       const plan = SUBSCRIPTION_PLANS[sub.planCode];
       if (plan.maxListings !== null) {
-        const activeCount = db
-          .prepare("SELECT COUNT(*) as count FROM properties WHERE vendor_id = ? AND status IN ('published', 'pending_review')")
+        const activeCount = await db
+          .prepare("SELECT COUNT(*)::INTEGER as count FROM properties WHERE vendor_id = ? AND status IN ('published', 'pending_review')")
           .get(String(vendor.id)) as { count: number };
         if (activeCount.count >= plan.maxListings) {
           res.status(403).json({
@@ -1811,7 +1894,7 @@ export function createApiRouter() {
           ? (d.shortletDetails ? JSON.stringify(d.shortletDetails) : null)
           : (existing.shortlet_details_json ? String(existing.shortlet_details_json) : null);
 
-    db.prepare(
+    await db.prepare(
       `UPDATE properties SET
         title = COALESCE(?, title),
         purpose = COALESCE(?, purpose),
@@ -1884,25 +1967,25 @@ export function createApiRouter() {
       req.params.id
     );
 
-    const updated = db.prepare('SELECT * FROM properties WHERE id = ?').get(req.params.id) as Record<string, unknown>;
+    const updated = await db.prepare('SELECT * FROM properties WHERE id = ?').get(req.params.id) as Record<string, unknown>;
     res.json({ property: mapPropertyRow(updated) });
   });
 
   // Private property legal title documents (separate from public images & Verified Agent KYC)
-  router.get('/vendor/properties/:id/legal-docs', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.get('/vendor/properties/:id/legal-docs', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
-    const prop = db
+    const prop = await db
       .prepare('SELECT id, vendor_id, legal_doc_status, legal_doc_note FROM properties WHERE id = ?')
       .get(req.params.id) as Record<string, unknown> | undefined;
     if (!prop || String(prop.vendor_id) !== String(vendor.id)) {
       res.status(404).json({ error: 'Property not found in your account.' });
       return;
     }
-    const docs = db
+    const docs = await db
       .prepare('SELECT * FROM property_legal_documents WHERE property_id = ? AND vendor_id = ? ORDER BY created_at DESC')
       .all(String(prop.id), String(vendor.id)) as Record<string, unknown>[];
     res.json({
@@ -1925,13 +2008,13 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/vendor/properties/:id/legal-docs', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.post('/vendor/properties/:id/legal-docs', requireAuth, requireRoles(...VENDOR_ROLES), requireLocalFileStorage, async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
-    const prop = db
+    const prop = await db
       .prepare('SELECT id, vendor_id, legal_doc_status FROM properties WHERE id = ?')
       .get(req.params.id) as Record<string, unknown> | undefined;
     if (!prop || String(prop.vendor_id) !== String(vendor.id)) {
@@ -1985,28 +2068,38 @@ export function createApiRouter() {
     }
     fs.writeFileSync(targetPath, buffer);
 
-    if (d.replaceId) {
-      const prev = db
-        .prepare('SELECT id, stored_name FROM property_legal_documents WHERE id = ? AND property_id = ? AND vendor_id = ?')
-        .get(d.replaceId, String(prop.id), String(vendor.id)) as { id: string; stored_name: string } | undefined;
-      if (prev) {
-        const oldPath = safeUploadPath(PRIVATE_LEGAL_DOCS_DIR, prev.stored_name);
-        if (oldPath && fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
-        db.prepare('DELETE FROM property_legal_documents WHERE id = ?').run(prev.id);
-      }
-    }
-
     const now = new Date().toISOString();
     const docLabel = getLegalTitleCategoryLabel(d.docType);
-    db.prepare(
-      `INSERT INTO property_legal_documents (
-        id, property_id, vendor_id, user_id, doc_type, doc_label, file_name, stored_name, mime_type, file_size, status, reviewer_note, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'documents_uploaded', '', ?)`
-    ).run(docId, String(prop.id), String(vendor.id), req.user!.id, d.docType, docLabel, path.basename(d.fileName), storedName, normalizedMime, buffer.length, now);
-
     const currentStatus = String(prop.legal_doc_status || 'not_submitted');
     const nextStatus = currentStatus === 'under_review' || currentStatus === 'awaiting_review' ? currentStatus : 'documents_uploaded';
-    db.prepare('UPDATE properties SET legal_doc_status = ?, updated_at = ? WHERE id = ?').run(nextStatus, now, String(prop.id));
+    let replacedDocument: { id: string; stored_name: string } | undefined;
+    try {
+      await db.transaction(async () => {
+        if (d.replaceId) {
+          replacedDocument = await db
+            .prepare('SELECT id, stored_name FROM property_legal_documents WHERE id = ? AND property_id = ? AND vendor_id = ?')
+            .get(d.replaceId, String(prop.id), String(vendor.id)) as { id: string; stored_name: string } | undefined;
+          if (replacedDocument) {
+            await db.prepare('DELETE FROM property_legal_documents WHERE id = ?').run(replacedDocument.id);
+          }
+        }
+
+        await db.prepare(
+          `INSERT INTO property_legal_documents (
+            id, property_id, vendor_id, user_id, doc_type, doc_label, file_name, stored_name, mime_type, file_size, status, reviewer_note, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'documents_uploaded', '', ?)`
+        ).run(docId, String(prop.id), String(vendor.id), req.user!.id, d.docType, docLabel, path.basename(d.fileName), storedName, normalizedMime, buffer.length, now);
+
+        await db.prepare('UPDATE properties SET legal_doc_status = ?, updated_at = ? WHERE id = ?').run(nextStatus, now, String(prop.id));
+      });
+    } catch (error) {
+      if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+      throw error;
+    }
+    if (replacedDocument) {
+      const oldPath = safeUploadPath(PRIVATE_LEGAL_DOCS_DIR, replacedDocument.stored_name);
+      if (oldPath && fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+    }
 
     res.status(201).json({
       uploaded: true,
@@ -2028,33 +2121,35 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/vendor/properties/:id/legal-docs/submit', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.post('/vendor/properties/:id/legal-docs/submit', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
-    const prop = db
+    const prop = await db
       .prepare('SELECT id, vendor_id FROM properties WHERE id = ?')
       .get(req.params.id) as { id: string; vendor_id: string } | undefined;
     if (!prop || String(prop.vendor_id) !== String(vendor.id)) {
       res.status(404).json({ error: 'Property not found in your account.' });
       return;
     }
-    const countRow = db
-      .prepare('SELECT COUNT(*) as c FROM property_legal_documents WHERE property_id = ? AND vendor_id = ?')
+    const countRow = await db
+      .prepare('SELECT COUNT(*)::INTEGER as c FROM property_legal_documents WHERE property_id = ? AND vendor_id = ?')
       .get(prop.id, String(vendor.id)) as { c: number };
     if (countRow.c === 0) {
       res.status(400).json({ error: 'Upload at least one legal title document before submitting for review.' });
       return;
     }
-    db.prepare("UPDATE property_legal_documents SET status = 'awaiting_review' WHERE property_id = ? AND vendor_id = ?").run(prop.id, String(vendor.id));
-    db.prepare("UPDATE properties SET legal_doc_status = 'awaiting_review', updated_at = ? WHERE id = ?").run(new Date().toISOString(), prop.id);
+    await db.transaction(async () => {
+      await db.prepare("UPDATE property_legal_documents SET status = 'awaiting_review' WHERE property_id = ? AND vendor_id = ?").run(prop.id, String(vendor.id));
+      await db.prepare("UPDATE properties SET legal_doc_status = 'awaiting_review', updated_at = ? WHERE id = ?").run(new Date().toISOString(), prop.id);
+    });
     res.json({ submitted: true, legalDocStatus: 'awaiting_review' });
   });
 
-  router.get('/vendor/properties/:id/legal-docs/:docId/file', requireAuth, (req: AuthedRequest, res) => {
-    const doc = db
+  routes.get('/vendor/properties/:id/legal-docs/:docId/file', requireAuth, requireLocalFileStorage, async (req: AuthedRequest, res) => {
+    const doc = await db
       .prepare(
         `SELECT d.*, v.user_id as owner_user_id
          FROM property_legal_documents d
@@ -2083,20 +2178,20 @@ export function createApiRouter() {
     fs.createReadStream(filePath).pipe(res);
   });
 
-  router.delete('/vendor/properties/:id/legal-docs/:docId', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.delete('/vendor/properties/:id/legal-docs/:docId', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
-    const prop = db
+    const prop = await db
       .prepare('SELECT id, vendor_id FROM properties WHERE id = ?')
       .get(req.params.id) as { id: string; vendor_id: string } | undefined;
     if (!prop || String(prop.vendor_id) !== String(vendor.id)) {
       res.status(404).json({ error: 'Property not found in your account.' });
       return;
     }
-    const doc = db
+    const doc = await db
       .prepare('SELECT id, stored_name FROM property_legal_documents WHERE id = ? AND property_id = ? AND vendor_id = ?')
       .get(req.params.docId, prop.id, String(vendor.id)) as { id: string; stored_name: string } | undefined;
     if (!doc) {
@@ -2104,19 +2199,22 @@ export function createApiRouter() {
       return;
     }
     const filePath = safeUploadPath(PRIVATE_LEGAL_DOCS_DIR, doc.stored_name);
+    const remaining = await db.transaction(async () => {
+      await db.prepare('DELETE FROM property_legal_documents WHERE id = ?').run(doc.id);
+      const count = await db
+        .prepare('SELECT COUNT(*)::INTEGER as c FROM property_legal_documents WHERE property_id = ? AND vendor_id = ?')
+        .get(prop.id, String(vendor.id)) as { c: number };
+      if (count.c === 0) {
+        await db.prepare("UPDATE properties SET legal_doc_status = 'not_submitted', updated_at = ? WHERE id = ?").run(new Date().toISOString(), prop.id);
+      }
+      return count;
+    });
     if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    db.prepare('DELETE FROM property_legal_documents WHERE id = ?').run(doc.id);
-    const remaining = db
-      .prepare('SELECT COUNT(*) as c FROM property_legal_documents WHERE property_id = ? AND vendor_id = ?')
-      .get(prop.id, String(vendor.id)) as { c: number };
-    if (remaining.c === 0) {
-      db.prepare("UPDATE properties SET legal_doc_status = 'not_submitted', updated_at = ? WHERE id = ?").run(new Date().toISOString(), prop.id);
-    }
     res.json({ deleted: true, remainingCount: remaining.c });
   });
 
-  router.post('/vendor/properties/bulk', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.post('/vendor/properties/bulk', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
@@ -2131,23 +2229,28 @@ export function createApiRouter() {
       return;
     }
     const nextStatus = parsed.data.action === 'mark_sold' ? 'sold' : 'draft';
-    const stmt = db.prepare('UPDATE properties SET status = ?, updated_at = ? WHERE id = ? AND vendor_id = ?');
-    const now = new Date().toISOString();
-    let affected = 0;
-    for (const pid of parsed.data.propertyIds) {
-      const info = stmt.run(nextStatus, now, pid, String(vendor.id));
-      affected += Number(info.changes || 0);
+    const propertyIds = [...new Set(parsed.data.propertyIds)];
+    const ownedProperties = await db
+      .prepare('SELECT id FROM properties WHERE id = ANY(?::text[]) AND vendor_id = ?')
+      .all(propertyIds, String(vendor.id)) as Array<{ id: string }>;
+    if (ownedProperties.length !== propertyIds.length) {
+      res.status(403).json({ error: 'One or more selected listings do not belong to your account.' });
+      return;
     }
-    res.json({ affected, status: nextStatus });
+    const now = new Date().toISOString();
+    const update = await db.prepare(
+      'UPDATE properties SET status = ?, updated_at = ? WHERE id = ANY(?::text[]) AND vendor_id = ?'
+    ).run(nextStatus, now, propertyIds, String(vendor.id));
+    res.json({ affected: update.changes, status: nextStatus });
   });
 
-  router.delete('/vendor/properties/:id', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.delete('/vendor/properties/:id', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
-    const info = db.prepare('DELETE FROM properties WHERE id = ? AND vendor_id = ?').run(req.params.id, String(vendor.id));
+    const info = await db.prepare('DELETE FROM properties WHERE id = ? AND vendor_id = ?').run(req.params.id, String(vendor.id));
     if (!info.changes) {
       res.status(404).json({ error: 'Property not found or unauthorized.' });
       return;
@@ -2155,13 +2258,13 @@ export function createApiRouter() {
     res.json({ deleted: true });
   });
 
-  router.get('/vendor/enquiries', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.get('/vendor/enquiries', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
-    const rows = db
+    const rows = await db
       .prepare(
         `SELECT e.*, p.title as property_title, p.ref_code as property_ref
          FROM enquiries e
@@ -2194,8 +2297,8 @@ export function createApiRouter() {
     });
   });
 
-  router.patch('/vendor/enquiries/:id', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.patch('/vendor/enquiries/:id', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
@@ -2206,7 +2309,7 @@ export function createApiRouter() {
       res.status(400).json({ error: 'Invalid status.' });
       return;
     }
-    const info = db
+    const info = await db
       .prepare('UPDATE enquiries SET status = ? WHERE id = ? AND vendor_id = ?')
       .run(parsed.data.status, req.params.id, String(vendor.id));
     if (!info.changes) {
@@ -2216,13 +2319,13 @@ export function createApiRouter() {
     res.json({ updated: true, status: parsed.data.status });
   });
 
-  router.get('/vendor/kyc', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.get('/vendor/kyc', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
-    const docs = db
+    const docs = await db
       .prepare('SELECT * FROM kyc_documents WHERE vendor_id = ? ORDER BY created_at DESC')
       .all(String(vendor.id)) as Record<string, unknown>[];
 
@@ -2258,13 +2361,13 @@ export function createApiRouter() {
   });
 
   // Identity verification prerequisite submission (manual review only — never auto-approves)
-  router.post('/vendor/verification/identity', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.post('/vendor/verification/identity', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
-    const idDoc = db
+    const idDoc = await db
       .prepare("SELECT id FROM kyc_documents WHERE vendor_id = ? AND doc_type = 'representative_id' LIMIT 1")
       .get(String(vendor.id)) as { id: string } | undefined;
     if (!idDoc) {
@@ -2272,26 +2375,28 @@ export function createApiRouter() {
       return;
     }
     const now = new Date().toISOString();
-    db.prepare(
-      `UPDATE vendor_profiles
-       SET identity_status = CASE WHEN identity_status = 'approved' THEN 'approved' ELSE 'submitted' END,
-           identity_notes = CASE WHEN identity_status = 'approved' THEN identity_notes ELSE 'Identity document submitted and awaiting manual review.' END,
-           verification_updated_at = ?
-       WHERE id = ?`
-    ).run(now, String(vendor.id));
+    await db.transaction(async () => {
+      await db.prepare(
+        `UPDATE vendor_profiles
+         SET identity_status = CASE WHEN identity_status = 'approved' THEN 'approved' ELSE 'submitted' END,
+             identity_notes = CASE WHEN identity_status = 'approved' THEN identity_notes ELSE 'Identity document submitted and awaiting manual review.' END,
+             verification_updated_at = ?
+         WHERE id = ?`
+      ).run(now, String(vendor.id));
 
-    createNotification(
-      req.user!.id,
-      'Identity Verification Submitted',
-      'Your identity document has been submitted for manual review. You may now complete the company verification form.',
-      '/vendor/verification'
-    );
+      await createNotification(
+        req.user!.id,
+        'Identity Verification Submitted',
+        'Your identity document has been submitted for manual review. You may now complete the company verification form.',
+        '/vendor/verification'
+      );
+    });
     res.json({ submitted: true, identityStatus: vendor.identity_status === 'approved' ? 'approved' : 'submitted' });
   });
 
   // Full Verified Agent Program application (Estate Agent & Developer accounts only)
-  router.post('/vendor/verification/application', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.post('/vendor/verification/application', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
@@ -2338,10 +2443,10 @@ export function createApiRouter() {
     }
 
     const vendorId = String(vendor.id);
-    const regDoc = db
+    const regDoc = await db
       .prepare("SELECT id FROM kyc_documents WHERE vendor_id = ? AND doc_type IN ('company_reg', 'cac_cert') ORDER BY created_at DESC LIMIT 1")
       .get(vendorId) as { id: string } | undefined;
-    const addrDoc = db
+    const addrDoc = await db
       .prepare("SELECT id FROM kyc_documents WHERE vendor_id = ? AND doc_type = 'proof_of_address' ORDER BY created_at DESC LIMIT 1")
       .get(vendorId) as { id: string } | undefined;
 
@@ -2354,48 +2459,50 @@ export function createApiRouter() {
 
     const now = new Date().toISOString();
     const appId = `vapp_${crypto.randomUUID().slice(0, 10)}`;
-    db.prepare(
-      `INSERT INTO verification_applications (
-        id, vendor_id, account_type, identity_confirmed, profile_confirmed,
-        reg_doc_id, address_doc_type, address_doc_id, status, reviewer_note,
-        submitted_at, created_at, updated_at
-      ) VALUES (?, ?, ?, 1, 1, ?, ?, ?, 'submitted', '', ?, ?, ?)
-      ON CONFLICT(vendor_id) DO UPDATE SET
-        account_type = excluded.account_type,
-        identity_confirmed = 1,
-        profile_confirmed = 1,
-        reg_doc_id = excluded.reg_doc_id,
-        address_doc_type = excluded.address_doc_type,
-        address_doc_id = excluded.address_doc_id,
-        status = 'submitted',
-        submitted_at = excluded.submitted_at,
-        updated_at = excluded.updated_at`
-    ).run(appId, vendorId, req.user!.role, regDoc.id, parsed.data.addressDocType, addrDoc.id, now, now, now);
+    await db.transaction(async () => {
+      await db.prepare(
+        `INSERT INTO verification_applications (
+          id, vendor_id, account_type, identity_confirmed, profile_confirmed,
+          reg_doc_id, address_doc_type, address_doc_id, status, reviewer_note,
+          submitted_at, created_at, updated_at
+        ) VALUES (?, ?, ?, 1, 1, ?, ?, ?, 'submitted', '', ?, ?, ?)
+        ON CONFLICT(vendor_id) DO UPDATE SET
+          account_type = excluded.account_type,
+          identity_confirmed = 1,
+          profile_confirmed = 1,
+          reg_doc_id = excluded.reg_doc_id,
+          address_doc_type = excluded.address_doc_type,
+          address_doc_id = excluded.address_doc_id,
+          status = 'submitted',
+          submitted_at = excluded.submitted_at,
+          updated_at = excluded.updated_at`
+      ).run(appId, vendorId, req.user!.role, regDoc.id, parsed.data.addressDocType, addrDoc.id, now, now, now);
 
-    db.prepare(
-      `UPDATE vendor_profiles
-       SET rc_number = COALESCE(NULLIF(?, ''), rc_number),
-           address_doc_type = ?,
-           verification_status = 'submitted',
-           verification_notes = 'Your company verification application has been submitted and is pending manual review by the TREMP verification team.',
-           verification_provider = 'manual_review',
-           verification_updated_at = ?
-       WHERE id = ?`
-    ).run(parsed.data.rcNumber || '', parsed.data.addressDocType, now, vendorId);
+      await db.prepare(
+        `UPDATE vendor_profiles
+         SET rc_number = COALESCE(NULLIF(?, ''), rc_number),
+             address_doc_type = ?,
+             verification_status = 'submitted',
+             verification_notes = 'Your company verification application has been submitted and is pending manual review by the TREMP verification team.',
+             verification_provider = 'manual_review',
+             verification_updated_at = ?
+         WHERE id = ?`
+      ).run(parsed.data.rcNumber || '', parsed.data.addressDocType, now, vendorId);
 
-    createNotification(
-      req.user!.id,
-      'Verification Application Submitted',
-      'Your Verified Agent application is queued for manual review. Verification never completes automatically.',
-      '/vendor/verification'
-    );
-    writeAuditLog(req.user!.id, req.user!.role, 'VERIFICATION_SUBMITTED', 'vendor_profile', vendorId, `addressDocType=${parsed.data.addressDocType}`);
+      await createNotification(
+        req.user!.id,
+        'Verification Application Submitted',
+        'Your Verified Agent application is queued for manual review. Verification never completes automatically.',
+        '/vendor/verification'
+      );
+      await writeAuditLog(req.user!.id, req.user!.role, 'VERIFICATION_SUBMITTED', 'vendor_profile', vendorId, `addressDocType=${parsed.data.addressDocType}`);
+    });
 
     res.json({ submitted: true, verificationStatus: 'submitted' });
   });
 
-  router.post('/vendor/kyc', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.post('/vendor/kyc', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
@@ -2426,32 +2533,34 @@ export function createApiRouter() {
     const vendorId = String(vendor.id);
     const now = new Date().toISOString();
 
-    db.prepare(
-      `UPDATE vendor_profiles
-       SET rc_number = COALESCE(NULLIF(?, ''), rc_number),
-           tin_number = COALESCE(NULLIF(?, ''), tin_number),
-           scuml_number = COALESCE(NULLIF(?, ''), scuml_number),
-           verification_status = 'submitted',
-           verification_notes = 'Verification documents submitted and awaiting manual review.',
-           verification_provider = 'manual_review',
-           verification_updated_at = ?
-       WHERE id = ?`
-    ).run(d.rcNumber || '', d.tinNumber || '', d.scumlNumber || '', now, vendorId);
+    await db.transaction(async () => {
+      await db.prepare(
+        `UPDATE vendor_profiles
+         SET rc_number = COALESCE(NULLIF(?, ''), rc_number),
+             tin_number = COALESCE(NULLIF(?, ''), tin_number),
+             scuml_number = COALESCE(NULLIF(?, ''), scuml_number),
+             verification_status = 'submitted',
+             verification_notes = 'Verification documents submitted and awaiting manual review.',
+             verification_provider = 'manual_review',
+             verification_updated_at = ?
+         WHERE id = ?`
+      ).run(d.rcNumber || '', d.tinNumber || '', d.scumlNumber || '', now, vendorId);
 
-    const insertDoc = db.prepare(
-      `INSERT INTO kyc_documents (id, vendor_id, doc_type, doc_label, file_name, file_url, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`
-    );
-    for (const doc of d.documents) {
-      insertDoc.run(`kyc_${crypto.randomUUID().slice(0, 10)}`, vendorId, doc.docType, doc.docLabel, doc.fileName, doc.fileUrl, now);
-    }
+      const insertDoc = db.prepare(
+        `INSERT INTO kyc_documents (id, vendor_id, doc_type, doc_label, file_name, file_url, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`
+      );
+      for (const doc of d.documents) {
+        await insertDoc.run(`kyc_${crypto.randomUUID().slice(0, 10)}`, vendorId, doc.docType, doc.docLabel, doc.fileName, doc.fileUrl, now);
+      }
+    });
 
     res.json({ submitted: true, verificationStatus: 'submitted' });
   });
 
   // Private KYC upload (stored outside public /uploads)
-  router.post('/vendor/kyc/upload', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.post('/vendor/kyc/upload', requireAuth, requireRoles(...VENDOR_ROLES), requireLocalFileStorage, async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
@@ -2491,10 +2600,15 @@ export function createApiRouter() {
 
     const now = new Date().toISOString();
     const privateUrl = `/api/vendor/kyc/documents/${docId}`;
-    db.prepare(
-      `INSERT INTO kyc_documents (id, vendor_id, doc_type, doc_label, file_name, file_url, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`
-    ).run(docId, String(vendor.id), parsed.data.docType, parsed.data.docLabel, storedName, privateUrl, now);
+    try {
+      await db.prepare(
+        `INSERT INTO kyc_documents (id, vendor_id, doc_type, doc_label, file_name, file_url, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`
+      ).run(docId, String(vendor.id), parsed.data.docType, parsed.data.docLabel, storedName, privateUrl, now);
+    } catch (error) {
+      if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+      throw error;
+    }
 
     res.status(201).json({
       document: {
@@ -2512,8 +2626,8 @@ export function createApiRouter() {
   });
 
   // Strictly authenticated owner-or-admin document retrieval
-  router.get('/vendor/kyc/documents/:docId', requireAuth, (req: AuthedRequest, res) => {
-    const doc = db
+  routes.get('/vendor/kyc/documents/:docId', requireAuth, requireLocalFileStorage, async (req: AuthedRequest, res) => {
+    const doc = await db
       .prepare(
         `SELECT d.*, v.user_id as owner_user_id
          FROM kyc_documents d
@@ -2546,8 +2660,8 @@ export function createApiRouter() {
     fs.createReadStream(filePath).pipe(res);
   });
 
-  router.patch('/vendor/profile', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.patch('/vendor/profile', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
@@ -2590,7 +2704,7 @@ export function createApiRouter() {
       }
     }
 
-    db.prepare(
+    await db.prepare(
       `UPDATE vendor_profiles SET
         business_name = COALESCE(?, business_name),
         representative_name = COALESCE(?, representative_name),
@@ -2626,17 +2740,17 @@ export function createApiRouter() {
       d.websiteStatus ?? null,
       String(vendor.id)
     );
-    const updated = getVendorByUserId(req.user!.id);
+    const updated = await getVendorByUserId(req.user!.id);
     res.json({ updated: true, vendorProfile: updated ? mapVendorRow(updated) : null });
   });
 
-  router.get('/vendor/team', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.get('/vendor/team', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
-    const rows = db.prepare('SELECT * FROM agency_team_members WHERE vendor_id = ?').all(String(vendor.id)) as Record<string, unknown>[];
+    const rows = await db.prepare('SELECT * FROM agency_team_members WHERE vendor_id = ?').all(String(vendor.id)) as Record<string, unknown>[];
     res.json({
       team: rows.map((t) => ({
         id: String(t.id),
@@ -2652,8 +2766,8 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/vendor/team', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.post('/vendor/team', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
@@ -2672,7 +2786,7 @@ export function createApiRouter() {
       return;
     }
     const id = `tm_${crypto.randomUUID().slice(0, 8)}`;
-    db.prepare(
+    await db.prepare(
       `INSERT INTO agency_team_members (id, vendor_id, full_name, title, credentials, bio, avatar_url, phone, email)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
@@ -2689,13 +2803,13 @@ export function createApiRouter() {
     res.status(201).json({ id });
   });
 
-  router.delete('/vendor/team/:memberId', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.delete('/vendor/team/:memberId', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
-    db.prepare('DELETE FROM agency_team_members WHERE id = ? AND vendor_id = ?').run(req.params.memberId, String(vendor.id));
+    await db.prepare('DELETE FROM agency_team_members WHERE id = ? AND vendor_id = ?').run(req.params.memberId, String(vendor.id));
     res.json({ deleted: true });
   });
 
@@ -2703,7 +2817,7 @@ export function createApiRouter() {
   // SECURE LOCAL FILE UPLOADS (SANDBOX STORAGE)
   // ==========================================
 
-  router.post('/uploads', requireAuth, (req: AuthedRequest, res) => {
+  routes.post('/uploads', requireAuth, requireLocalFileStorage, async (req: AuthedRequest, res) => {
     const schema = z.object({
       fileName: z.string().trim().min(1).max(140),
       mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']),
@@ -2748,20 +2862,20 @@ export function createApiRouter() {
   // SUBSCRIPTIONS, PROMOTIONS & SIGNED WEBHOOKS
   // ==========================================
 
-  router.get('/billing/overview', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.get('/billing/overview', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
     const vendorId = String(vendor.id);
-    const subscription = getActiveSubscription(vendorId);
+    const subscription = await getActiveSubscription(vendorId);
     const effectivePlan = subscription ? SUBSCRIPTION_PLANS[subscription.planCode] : SUBSCRIPTION_PLANS.basic;
 
-    const orders = db
+    const orders = await db
       .prepare('SELECT * FROM payment_orders WHERE vendor_id = ? ORDER BY created_at DESC LIMIT 30')
       .all(vendorId) as Record<string, unknown>[];
-    const promotions = db
+    const promotions = await db
       .prepare(
         `SELECT pp.*, p.title as property_title, p.ref_code as property_ref
          FROM property_promotions pp
@@ -2772,14 +2886,14 @@ export function createApiRouter() {
       .all(vendorId) as Record<string, unknown>[];
 
     const usedListings = (
-      db
-        .prepare("SELECT COUNT(*) as c FROM properties WHERE vendor_id = ? AND status IN ('published', 'pending_review')")
+      await db
+        .prepare("SELECT COUNT(*)::INTEGER as c FROM properties WHERE vendor_id = ? AND status IN ('published', 'pending_review')")
         .get(vendorId) as { c: number }
     ).c;
     const usedBoostedListings = (
-      db
+      await db
         .prepare(
-          "SELECT COUNT(DISTINCT property_id) as c FROM property_promotions WHERE vendor_id = ? AND status = 'active' AND (expires_at IS NULL OR expires_at = '' OR expires_at > ?)"
+          "SELECT COUNT(DISTINCT property_id)::INTEGER as c FROM property_promotions WHERE vendor_id = ? AND status = 'active' AND (expires_at IS NULL OR expires_at = '' OR expires_at > ?)"
         )
         .get(vendorId, new Date().toISOString()) as { c: number }
     ).c;
@@ -2824,14 +2938,14 @@ export function createApiRouter() {
   });
 
   // Activate free Founding Vendor Program (Basic) — zero payment required
-  router.post('/billing/activate-free-basic', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.post('/billing/activate-free-basic', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
     const vendorId = String(vendor.id);
-    const existing = getActiveSubscription(vendorId);
+    const existing = await getActiveSubscription(vendorId);
     if (existing && (existing.planCode === 'standard' || existing.planCode === 'premium')) {
       res.status(400).json({ error: `You already have an active ${SUBSCRIPTION_PLANS[existing.planCode].shortName} subscription.` });
       return;
@@ -2842,18 +2956,20 @@ export function createApiRouter() {
     }
     const subId = `sub_${crypto.randomUUID().slice(0, 10)}`;
     const now = new Date().toISOString();
-    db.prepare(
-      `INSERT INTO subscriptions (id, vendor_id, plan_code, billing_months, status, starts_at, expires_at, auto_renew, created_at)
-       VALUES (?, ?, 'basic', 0, 'active', ?, NULL, 0, ?)`
-    ).run(subId, vendorId, now, now);
+    await db.transaction(async () => {
+      await db.prepare(
+        `INSERT INTO subscriptions (id, vendor_id, plan_code, billing_months, status, starts_at, expires_at, auto_renew, created_at)
+         VALUES (?, ?, 'basic', 0, 'active', ?, NULL, 0, ?)`
+      ).run(subId, vendorId, now, now);
 
-    createNotification(
-      req.user!.id,
-      'Founding Vendor (Basic) Activated',
-      'Your free Basic package is now active (up to 3 property listings and 2 boosted listings).',
-      '/vendor/subscription'
-    );
-    writeAuditLog(req.user!.id, req.user!.role, 'FREE_BASIC_ACTIVATED', 'subscription', subId, 'Founding Vendor Basic activated');
+      await createNotification(
+        req.user!.id,
+        'Founding Vendor (Basic) Activated',
+        'Your free Basic package is now active (up to 3 property listings and 2 boosted listings).',
+        '/vendor/subscription'
+      );
+      await writeAuditLog(req.user!.id, req.user!.role, 'FREE_BASIC_ACTIVATED', 'subscription', subId, 'Founding Vendor Basic activated');
+    });
 
     res.status(201).json({
       activated: true,
@@ -2871,7 +2987,7 @@ export function createApiRouter() {
     });
   });
 
-  function activateOrderEntitlement(order: Record<string, unknown>, now: string): void {
+  async function activateOrderEntitlement(order: Record<string, unknown>, now: string): Promise<void> {
     const orderType = String(order.order_type);
     const targetId = String(order.target_id);
     const orderId = String(order.id);
@@ -2880,48 +2996,48 @@ export function createApiRouter() {
 
     if (orderType === 'subscription') {
       // Mark previous active subscriptions for this vendor as cancelled/superseded cleanly
-      const subRow = db.prepare('SELECT vendor_id, plan_code FROM subscriptions WHERE id = ?').get(targetId) as
+      const subRow = await db.prepare('SELECT vendor_id, plan_code FROM subscriptions WHERE id = ?').get(targetId) as
         | { vendor_id: string; plan_code: string }
         | undefined;
       if (subRow) {
-        db.prepare("UPDATE subscriptions SET status = 'cancelled' WHERE vendor_id = ? AND status = 'active' AND id != ?").run(
+        await db.prepare("UPDATE subscriptions SET status = 'cancelled' WHERE vendor_id = ? AND status = 'active' AND id != ?").run(
           subRow.vendor_id,
           targetId
         );
       }
-      db.prepare("UPDATE subscriptions SET status = 'active' WHERE id = ?").run(targetId);
-      createNotification(
+      await db.prepare("UPDATE subscriptions SET status = 'active' WHERE id = ?").run(targetId);
+      await createNotification(
         userId,
         'Subscription Activated',
         `Order ${ref} confirmed. Your TREMP ${subRow ? SUBSCRIPTION_PLANS[subRow.plan_code as PlanCode]?.shortName || '' : ''} subscription is now active.`,
         '/vendor/subscription'
       );
     } else if (orderType === 'boost') {
-      const batchItems = db
+      const batchItems = await db
         .prepare('SELECT promotion_id, property_id FROM boost_batch_items WHERE order_id = ?')
         .all(orderId) as Array<{ promotion_id: string; property_id: string }>;
       for (const item of batchItems) {
-        db.prepare("UPDATE property_promotions SET status = 'active', starts_at = ? WHERE id = ?").run(now, item.promotion_id);
-        db.prepare('UPDATE properties SET is_promoted = 1, promotion_tier = ? WHERE id = ?').run(targetId, item.property_id);
+        await db.prepare("UPDATE property_promotions SET status = 'active', starts_at = ? WHERE id = ?").run(now, item.promotion_id);
+        await db.prepare('UPDATE properties SET is_promoted = 1, promotion_tier = ? WHERE id = ?').run(targetId, item.property_id);
       }
-      createNotification(
+      await createNotification(
         userId,
         'Listing Boost Activated',
         `Order ${ref} confirmed. ${batchItems.length} selected listing(s) are now boosted.`,
         '/vendor/promotions'
       );
     } else if (orderType === 'promotion') {
-      db.prepare("UPDATE property_promotions SET status = 'active' WHERE id = ?").run(targetId);
-      const promoRow = db.prepare('SELECT property_id, package_code FROM property_promotions WHERE id = ?').get(targetId) as
+      await db.prepare("UPDATE property_promotions SET status = 'active' WHERE id = ?").run(targetId);
+      const promoRow = await db.prepare('SELECT property_id, package_code FROM property_promotions WHERE id = ?').get(targetId) as
         | { property_id: string; package_code: string }
         | undefined;
       if (promoRow) {
-        db.prepare('UPDATE properties SET is_promoted = 1, promotion_tier = ? WHERE id = ?').run(
+        await db.prepare('UPDATE properties SET is_promoted = 1, promotion_tier = ? WHERE id = ?').run(
           promoRow.package_code,
           promoRow.property_id
         );
       }
-      createNotification(
+      await createNotification(
         userId,
         'Listing Boost Activated',
         `Boost package activated for order ${ref}.`,
@@ -2930,8 +3046,8 @@ export function createApiRouter() {
     }
   }
 
-  router.post('/billing/orders', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.post('/billing/orders', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
@@ -2963,7 +3079,7 @@ export function createApiRouter() {
     const data = parsed.data;
     const vendorId = String(vendor.id);
 
-    const existingOrder = db
+    const existingOrder = await db
       .prepare('SELECT * FROM payment_orders WHERE idempotency_key = ?')
       .get(data.idempotencyKey) as Record<string, unknown> | undefined;
     if (existingOrder) {
@@ -2988,17 +3104,19 @@ export function createApiRouter() {
       const subId = `sub_${crypto.randomUUID().slice(0, 10)}`;
       const exp = new Date(Date.now() + quote.months * 30 * 24 * 60 * 60 * 1000).toISOString();
 
-      db.prepare(
-        `INSERT INTO subscriptions (id, vendor_id, plan_code, billing_months, status, starts_at, expires_at, auto_renew, created_at)
-         VALUES (?, ?, ?, ?, 'pending_payment', ?, ?, 0, ?)`
-      ).run(subId, vendorId, data.planCode, quote.months, now, exp, now);
+      await db.transaction(async () => {
+        await db.prepare(
+          `INSERT INTO subscriptions (id, vendor_id, plan_code, billing_months, status, starts_at, expires_at, auto_renew, created_at)
+           VALUES (?, ?, ?, ?, 'pending_payment', ?, ?, 0, ?)`
+        ).run(subId, vendorId, data.planCode, quote.months, now, exp, now);
 
-      db.prepare(
-        `INSERT INTO payment_orders (
-          id, reference, user_id, vendor_id, order_type, target_id, payment_method,
-          subtotal_ngn, discount_ngn, vat_ngn, total_ngn, total_usd, status, idempotency_key, created_at
-        ) VALUES (?, ?, ?, ?, 'subscription', ?, ?, ?, 0, 0, ?, 0, 'pending', ?, ?)`
-      ).run(orderId, reference, req.user!.id, vendorId, subId, data.paymentMethod, quote.grossNgn, quote.totalNgn, data.idempotencyKey, now);
+        await db.prepare(
+          `INSERT INTO payment_orders (
+            id, reference, user_id, vendor_id, order_type, target_id, payment_method,
+            subtotal_ngn, discount_ngn, vat_ngn, total_ngn, total_usd, status, idempotency_key, created_at
+          ) VALUES (?, ?, ?, ?, 'subscription', ?, ?, ?, 0, 0, ?, 0, 'pending', ?, ?)`
+        ).run(orderId, reference, req.user!.id, vendorId, subId, data.paymentMethod, quote.grossNgn, quote.totalNgn, data.idempotencyKey, now);
+      });
 
       res.status(201).json({
         order: {
@@ -3018,7 +3136,7 @@ export function createApiRouter() {
     }
 
     // Boost batch order — strict server-side package eligibility & limit enforcement
-    const activeSub = getActiveSubscription(vendorId);
+    const activeSub = await getActiveSubscription(vendorId);
     if (!activeSub) {
       res.status(403).json({
         error: 'Activate a subscription package (Basic Free, Standard, or Premium) before boosting listings.',
@@ -3045,7 +3163,7 @@ export function createApiRouter() {
     // Verify ownership of every selected property
     const verifyProp = db.prepare('SELECT id, vendor_id, status FROM properties WHERE id = ?');
     for (const pid of uniqueIds) {
-      const pRow = verifyProp.get(pid) as { id: string; vendor_id: string; status: string } | undefined;
+      const pRow = await verifyProp.get(pid) as { id: string; vendor_id: string; status: string } | undefined;
       if (!pRow || pRow.vendor_id !== vendorId) {
         res.status(403).json({ error: 'One or more selected listings do not belong to your account.' });
         return;
@@ -3057,7 +3175,7 @@ export function createApiRouter() {
     }
 
     // Enforce plan max boosted listings limit
-    const activeBoostRows = db
+    const activeBoostRows = await db
       .prepare(
         "SELECT DISTINCT property_id FROM property_promotions WHERE vendor_id = ? AND status = 'active' AND (expires_at IS NULL OR expires_at = '' OR expires_at > ?)"
       )
@@ -3073,9 +3191,8 @@ export function createApiRouter() {
 
     const quote = calculateBoostQuote(activeSub.planCode, data.packageCode)!;
 
-    db.exec('BEGIN');
-    try {
-      db.prepare(
+    await db.transaction(async () => {
+      await db.prepare(
         `INSERT INTO payment_orders (
           id, reference, user_id, vendor_id, order_type, target_id, payment_method,
           subtotal_ngn, discount_ngn, vat_ngn, total_ngn, total_usd, status, idempotency_key, created_at
@@ -3103,14 +3220,10 @@ export function createApiRouter() {
       );
       for (const pid of uniqueIds) {
         const promoId = `pmo_${crypto.randomUUID().slice(0, 10)}`;
-        insertPromo.run(promoId, pid, vendorId, pkg.code, now, now);
-        insertBatchItem.run(`bbi_${crypto.randomUUID().slice(0, 10)}`, orderId, promoId, pid, vendorId, now);
+        await insertPromo.run(promoId, pid, vendorId, pkg.code, now, now);
+        await insertBatchItem.run(`bbi_${crypto.randomUUID().slice(0, 10)}`, orderId, promoId, pid, vendorId, now);
       }
-      db.exec('COMMIT');
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
+    });
 
     res.status(201).json({
       order: {
@@ -3130,13 +3243,13 @@ export function createApiRouter() {
   });
 
   // Clearly labeled Test / Sandbox Checkout Confirmation (server-verified signed webhook execution)
-  router.post('/billing/sandbox-confirm/:reference', requireAuth, requireRoles(...VENDOR_ROLES), (req: AuthedRequest, res) => {
-    const vendor = getVendorByUserId(req.user!.id);
+  routes.post('/billing/sandbox-confirm/:reference', requireAuth, requireRoles(...VENDOR_ROLES), async (req: AuthedRequest, res) => {
+    const vendor = await getVendorByUserId(req.user!.id);
     if (!vendor) {
       res.status(404).json({ error: 'Vendor profile not found.' });
       return;
     }
-    const order = db.prepare('SELECT * FROM payment_orders WHERE reference = ?').get(req.params.reference) as
+    const order = await db.prepare('SELECT * FROM payment_orders WHERE reference = ?').get(req.params.reference) as
       | Record<string, unknown>
       | undefined;
     if (!order || String(order.vendor_id) !== String(vendor.id)) {
@@ -3153,23 +3266,23 @@ export function createApiRouter() {
     };
     const rawPayload = JSON.stringify(webhookPayloadObj);
     const signature = signWebhookPayload(rawPayload);
-    const result = processVerifiedWebhook(rawPayload, signature);
+    const result = await processVerifiedWebhook(rawPayload, signature);
     res.json({ ...result, testMode: true });
   });
 
   // Public Signed Webhook Receiver (for external payment gateway signed callbacks)
-  router.post('/billing/webhook', (req: AuthedRequest, res) => {
+  routes.post('/billing/webhook', async (req: AuthedRequest, res) => {
     const rawPayload = req.rawBody || JSON.stringify(req.body);
     const sigHeader = req.headers['x-trem-signature'] as string | undefined;
     if (!verifyWebhookSignature(rawPayload, sigHeader)) {
       res.status(401).json({ error: 'Invalid webhook signature.' });
       return;
     }
-    const result = processVerifiedWebhook(rawPayload, sigHeader || '');
+    const result = await processVerifiedWebhook(rawPayload, sigHeader || '');
     res.json(result);
   });
 
-  function processVerifiedWebhook(rawPayload: string, signature: string) {
+  async function processVerifiedWebhook(rawPayload: string, signature: string) {
     const payload = JSON.parse(rawPayload) as {
       eventId: string;
       eventType: string;
@@ -3181,39 +3294,45 @@ export function createApiRouter() {
       return { verified: false, error: 'Signature verification failed' };
     }
 
-    const existingEvent = db.prepare('SELECT id FROM payment_events WHERE event_id = ?').get(payload.eventId);
-    if (existingEvent) {
-      return { verified: true, duplicateIgnored: true, reference: payload.reference };
-    }
+    return db.transaction(async () => {
+      const existingEvent = await db.prepare('SELECT id FROM payment_events WHERE event_id = ?').get(payload.eventId);
+      if (existingEvent) {
+        return { verified: true, duplicateIgnored: true, reference: payload.reference };
+      }
 
-    const order = db.prepare('SELECT * FROM payment_orders WHERE reference = ?').get(payload.reference) as
-      | Record<string, unknown>
-      | undefined;
-    if (!order) {
-      return { verified: false, error: 'Order not found' };
-    }
+      const order = await db
+        .prepare('SELECT * FROM payment_orders WHERE reference = ? FOR UPDATE')
+        .get(payload.reference) as Record<string, unknown> | undefined;
+      if (!order) {
+        return { verified: false, error: 'Order not found' };
+      }
 
-    const now = new Date().toISOString();
-    db.prepare(
-      `INSERT INTO payment_events (id, order_reference, event_id, event_type, signature_valid, payload_json, processed_at)
-       VALUES (?, ?, ?, ?, 1, ?, ?)`
-    ).run(`pevt_${crypto.randomUUID().slice(0, 10)}`, payload.reference, payload.eventId, payload.eventType, rawPayload, now);
+      const now = new Date().toISOString();
+      const event = await db.prepare(
+        `INSERT INTO payment_events (id, order_reference, event_id, event_type, signature_valid, payload_json, processed_at)
+         VALUES (?, ?, ?, ?, 1, ?, ?)
+         ON CONFLICT (event_id) DO NOTHING`
+      ).run(`pevt_${crypto.randomUUID().slice(0, 10)}`, payload.reference, payload.eventId, payload.eventType, rawPayload, now);
+      if (!event.changes) {
+        return { verified: true, duplicateIgnored: true, reference: payload.reference };
+      }
 
-    if (payload.eventType === 'charge.verified' && Number(payload.amountNgn) === Number(order.total_ngn)) {
-      db.prepare("UPDATE payment_orders SET status = 'successful', verified_at = ? WHERE id = ?").run(now, String(order.id));
-      activateOrderEntitlement(order, now);
-      return { verified: true, activated: true, reference: payload.reference };
-    }
+      if (payload.eventType === 'charge.verified' && Number(payload.amountNgn) === Number(order.total_ngn)) {
+        await db.prepare("UPDATE payment_orders SET status = 'successful', verified_at = ? WHERE id = ?").run(now, String(order.id));
+        await activateOrderEntitlement(order, now);
+        return { verified: true, activated: true, reference: payload.reference };
+      }
 
-    return { verified: true, activated: false, reference: payload.reference };
+      return { verified: true, activated: false, reference: payload.reference };
+    });
   }
 
   // ==========================================
   // IN-APP HELP & SUPPORT ENQUIRIES
   // ==========================================
 
-  router.post('/support/enquiries', (req: AuthedRequest, res) => {
-    const authed = resolveUser(req);
+  routes.post('/support/enquiries', async (req: AuthedRequest, res) => {
+    const authed = await resolveUser(req);
     const schema = z.object({
       fullName: z.string().trim().min(2).max(120),
       email: z.string().trim().email().max(120),
@@ -3231,7 +3350,7 @@ export function createApiRouter() {
     }
     const id = `sup_${crypto.randomUUID().slice(0, 10)}`;
     const now = new Date().toISOString();
-    db.prepare(
+    await db.prepare(
       `INSERT INTO support_enquiries (
         id, user_id, full_name, email, phone, category, subject, message, status, admin_note, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', '', ?, ?)`
@@ -3249,7 +3368,7 @@ export function createApiRouter() {
     );
 
     if (authed) {
-      createNotification(
+      await createNotification(
         authed.id,
         'Support Request Received',
         `Your request "${parsed.data.subject}" has been logged with TREMP Support.`,
@@ -3259,8 +3378,8 @@ export function createApiRouter() {
     res.status(201).json({ id, status: 'open', createdAt: now });
   });
 
-  router.get('/support/my-enquiries', requireAuth, (req: AuthedRequest, res) => {
-    const rows = db
+  routes.get('/support/my-enquiries', requireAuth, async (req: AuthedRequest, res) => {
+    const rows = await db
       .prepare('SELECT * FROM support_enquiries WHERE user_id = ? OR LOWER(email) = ? ORDER BY created_at DESC LIMIT 30')
       .all(req.user!.id, req.user!.email.toLowerCase()) as Record<string, unknown>[];
     res.json({
@@ -3285,8 +3404,8 @@ export function createApiRouter() {
   // NOTIFICATIONS
   // ==========================================
 
-  router.get('/notifications', requireAuth, (req: AuthedRequest, res) => {
-    const rows = db
+  routes.get('/notifications', requireAuth, async (req: AuthedRequest, res) => {
+    const rows = await db
       .prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 20')
       .all(req.user!.id) as Record<string, unknown>[];
     res.json({
@@ -3302,13 +3421,13 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/notifications/read-all', requireAuth, (req: AuthedRequest, res) => {
-    db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ?').run(req.user!.id);
+  routes.post('/notifications/read-all', requireAuth, async (req: AuthedRequest, res) => {
+    await db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ?').run(req.user!.id);
     res.json({ ok: true });
   });
 
-  router.post('/notifications/:id/read', requireAuth, (req: AuthedRequest, res) => {
-    db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?').run(req.params.id, req.user!.id);
+  routes.post('/notifications/:id/read', requireAuth, async (req: AuthedRequest, res) => {
+    await db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?').run(req.params.id, req.user!.id);
     res.json({ ok: true });
   });
 
@@ -3316,18 +3435,18 @@ export function createApiRouter() {
   // PLATFORM ADMINISTRATION (ROLE: ADMIN ONLY)
   // ==========================================
 
-  router.get('/admin/overview', requireAuth, requireRoles('admin'), (_req, res) => {
-    const usersCount = (db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number }).c;
+  routes.get('/admin/overview', requireAuth, requireRoles('admin'), async (_req, res) => {
+    const usersCount = (await db.prepare('SELECT COUNT(*)::INTEGER as c FROM users').get() as { c: number }).c;
     const vendorsPending = (
-      db
-        .prepare("SELECT COUNT(*) as c FROM vendor_profiles WHERE verification_status IN ('pending', 'submitted', 'under_review', 'additional_info_required')")
+      await db
+        .prepare("SELECT COUNT(*)::INTEGER as c FROM vendor_profiles WHERE verification_status IN ('pending', 'submitted', 'under_review', 'additional_info_required')")
         .get() as { c: number }
     ).c;
-    const listingsPending = (db.prepare("SELECT COUNT(*) as c FROM properties WHERE status = 'pending_review'").get() as { c: number }).c;
-    const listingsPublished = (db.prepare("SELECT COUNT(*) as c FROM properties WHERE status = 'published'").get() as { c: number }).c;
-    const revenueNgn = (db.prepare("SELECT COALESCE(SUM(total_ngn), 0) as s FROM payment_orders WHERE status IN ('verified', 'successful')").get() as { s: number }).s;
-    const enquiriesCount = (db.prepare('SELECT COUNT(*) as c FROM enquiries').get() as { c: number }).c;
-    const openSupportCount = (db.prepare("SELECT COUNT(*) as c FROM support_enquiries WHERE status != 'resolved'").get() as { c: number }).c;
+    const listingsPending = (await db.prepare("SELECT COUNT(*)::INTEGER as c FROM properties WHERE status = 'pending_review'").get() as { c: number }).c;
+    const listingsPublished = (await db.prepare("SELECT COUNT(*)::INTEGER as c FROM properties WHERE status = 'published'").get() as { c: number }).c;
+    const revenueNgn = (await db.prepare("SELECT COALESCE(SUM(total_ngn), 0)::DOUBLE PRECISION as s FROM payment_orders WHERE status IN ('verified', 'successful')").get() as { s: number }).s;
+    const enquiriesCount = (await db.prepare('SELECT COUNT(*)::INTEGER as c FROM enquiries').get() as { c: number }).c;
+    const openSupportCount = (await db.prepare("SELECT COUNT(*)::INTEGER as c FROM support_enquiries WHERE status != 'resolved'").get() as { c: number }).c;
 
     res.json({
       metrics: {
@@ -3342,8 +3461,8 @@ export function createApiRouter() {
     });
   });
 
-  router.get('/admin/users', requireAuth, requireRoles('admin'), (_req, res) => {
-    const rows = db
+  routes.get('/admin/users', requireAuth, requireRoles('admin'), async (_req, res) => {
+    const rows = await db
       .prepare('SELECT id, email, first_name, last_name, phone, role, status, email_verified, created_at FROM users ORDER BY created_at DESC')
       .all() as Record<string, unknown>[];
     res.json({
@@ -3361,7 +3480,7 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/admin/users/:userId/status', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+  routes.post('/admin/users/:userId/status', requireAuth, requireRoles('admin'), async (req: AuthedRequest, res) => {
     const schema = z.object({ status: z.enum(['active', 'suspended']) });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -3372,13 +3491,13 @@ export function createApiRouter() {
       res.status(400).json({ error: 'Cannot suspend your own administrator account.' });
       return;
     }
-    db.prepare('UPDATE users SET status = ? WHERE id = ?').run(parsed.data.status, req.params.userId);
-    writeAuditLog(req.user!.id, 'admin', `USER_${parsed.data.status.toUpperCase()}`, 'user', String(req.params.userId), '');
+    await db.prepare('UPDATE users SET status = ? WHERE id = ?').run(parsed.data.status, req.params.userId);
+    await writeAuditLog(req.user!.id, 'admin', `USER_${parsed.data.status.toUpperCase()}`, 'user', String(req.params.userId), '');
     res.json({ updated: true });
   });
 
-  router.get('/admin/vendors', requireAuth, requireRoles('admin'), (_req, res) => {
-    const vendors = db
+  routes.get('/admin/vendors', requireAuth, requireRoles('admin'), async (_req, res) => {
+    const vendors = await db
       .prepare(
         `SELECT v.*, u.email, u.phone
          FROM vendor_profiles v
@@ -3397,7 +3516,7 @@ export function createApiRouter() {
       )
       .all() as Record<string, unknown>[];
 
-    const docs = db.prepare('SELECT * FROM kyc_documents ORDER BY created_at DESC').all() as Record<string, unknown>[];
+    const docs = await db.prepare('SELECT * FROM kyc_documents ORDER BY created_at DESC').all() as Record<string, unknown>[];
 
     res.json({
       vendors: vendors.map((v) => ({
@@ -3419,7 +3538,7 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/admin/vendors/:vendorId/identity', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+  routes.post('/admin/vendors/:vendorId/identity', requireAuth, requireRoles('admin'), async (req: AuthedRequest, res) => {
     const schema = z.object({
       decision: z.enum(['under_review', 'approved', 'rejected']),
       notes: z.string().trim().max(400).default(''),
@@ -3429,7 +3548,7 @@ export function createApiRouter() {
       res.status(400).json({ error: 'Invalid identity decision.' });
       return;
     }
-    const vendor = db.prepare('SELECT id, user_id, business_name FROM vendor_profiles WHERE id = ?').get(req.params.vendorId) as
+    const vendor = await db.prepare('SELECT id, user_id, business_name FROM vendor_profiles WHERE id = ?').get(req.params.vendorId) as
       | { id: string; user_id: string; business_name: string }
       | undefined;
     if (!vendor) {
@@ -3437,23 +3556,25 @@ export function createApiRouter() {
       return;
     }
     const now = new Date().toISOString();
-    db.prepare('UPDATE vendor_profiles SET identity_status = ?, identity_notes = ?, verification_updated_at = ? WHERE id = ?').run(
-      parsed.data.decision,
-      parsed.data.notes,
-      now,
-      vendor.id
-    );
-    createNotification(
-      vendor.user_id,
-      `Identity Verification ${parsed.data.decision === 'approved' ? 'Approved' : 'Update'}`,
-      parsed.data.notes || `Your identity verification status is now ${parsed.data.decision.replace('_', ' ')}.`,
-      '/vendor/verification'
-    );
-    writeAuditLog(req.user!.id, 'admin', `IDENTITY_${parsed.data.decision.toUpperCase()}`, 'vendor_profile', vendor.id, parsed.data.notes);
+    await db.transaction(async () => {
+      await db.prepare('UPDATE vendor_profiles SET identity_status = ?, identity_notes = ?, verification_updated_at = ? WHERE id = ?').run(
+        parsed.data.decision,
+        parsed.data.notes,
+        now,
+        vendor.id
+      );
+      await createNotification(
+        vendor.user_id,
+        `Identity Verification ${parsed.data.decision === 'approved' ? 'Approved' : 'Update'}`,
+        parsed.data.notes || `Your identity verification status is now ${parsed.data.decision.replace('_', ' ')}.`,
+        '/vendor/verification'
+      );
+      await writeAuditLog(req.user!.id, 'admin', `IDENTITY_${parsed.data.decision.toUpperCase()}`, 'vendor_profile', vendor.id, parsed.data.notes);
+    });
     res.json({ updated: true, identityStatus: parsed.data.decision });
   });
 
-  router.post('/admin/vendors/:vendorId/verify', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+  routes.post('/admin/vendors/:vendorId/verify', requireAuth, requireRoles('admin'), async (req: AuthedRequest, res) => {
     const schema = z.object({
       decision: z.enum(['under_review', 'additional_info_required', 'approved', 'verified', 'rejected']),
       notes: z.string().trim().max(500).default(''),
@@ -3469,7 +3590,7 @@ export function createApiRouter() {
       res.status(400).json({ error: 'Invalid verification decision.' });
       return;
     }
-    const vendor = db.prepare('SELECT id, user_id, business_name, website_status FROM vendor_profiles WHERE id = ?').get(req.params.vendorId) as
+    const vendor = await db.prepare('SELECT id, user_id, business_name, website_status FROM vendor_profiles WHERE id = ?').get(req.params.vendorId) as
       | { id: string; user_id: string; business_name: string; website_status: string }
       | undefined;
     if (!vendor) {
@@ -3488,7 +3609,8 @@ export function createApiRouter() {
         : vendor.website_status);
     const shouldLock = normalizedDecision === 'approved' ? 1 : null;
 
-    db.prepare(
+    await db.transaction(async () => {
+      await db.prepare(
       `UPDATE vendor_profiles
        SET verification_status = ?,
            verification_notes = ?,
@@ -3501,32 +3623,32 @@ export function createApiRouter() {
            business_name = COALESCE(?, business_name),
            address = COALESCE(?, address)
        WHERE id = ?`
-    ).run(
-      normalizedDecision,
-      parsed.data.notes,
-      parsed.data.provider ?? null,
-      parsed.data.reference ?? null,
-      now,
-      shouldLock,
-      nextWebsiteStatus,
-      parsed.data.websiteUrl ?? null,
-      parsed.data.overrideBusinessName ?? null,
-      parsed.data.overrideAddress ?? null,
-      vendor.id
-    );
+      ).run(
+        normalizedDecision,
+        parsed.data.notes,
+        parsed.data.provider ?? null,
+        parsed.data.reference ?? null,
+        now,
+        shouldLock,
+        nextWebsiteStatus,
+        parsed.data.websiteUrl ?? null,
+        parsed.data.overrideBusinessName ?? null,
+        parsed.data.overrideAddress ?? null,
+        vendor.id
+      );
 
-    db.prepare('UPDATE kyc_documents SET status = ?, reviewer_note = ? WHERE vendor_id = ?').run(
-      docStatus,
-      parsed.data.notes,
-      vendor.id
-    );
-    db.prepare('UPDATE verification_applications SET status = ?, reviewer_note = ?, reviewed_at = ?, updated_at = ? WHERE vendor_id = ?').run(
-      normalizedDecision,
-      parsed.data.notes,
-      now,
-      now,
-      vendor.id
-    );
+      await db.prepare('UPDATE kyc_documents SET status = ?, reviewer_note = ? WHERE vendor_id = ?').run(
+        docStatus,
+        parsed.data.notes,
+        vendor.id
+      );
+      await db.prepare('UPDATE verification_applications SET status = ?, reviewer_note = ?, reviewed_at = ?, updated_at = ? WHERE vendor_id = ?').run(
+        normalizedDecision,
+        parsed.data.notes,
+        now,
+        now,
+        vendor.id
+      );
 
     const notifTitle =
       normalizedDecision === 'approved'
@@ -3537,20 +3659,21 @@ export function createApiRouter() {
             ? 'Verification Under Manual Review'
             : 'Verification Update Required';
 
-    createNotification(
-      vendor.user_id,
-      notifTitle,
-      parsed.data.notes || `Your verification status for ${vendor.business_name} is now ${normalizedDecision.replace(/_/g, ' ')}.`,
-      '/vendor/verification'
-    );
-    writeAuditLog(
-      req.user!.id,
-      'admin',
-      `VENDOR_${normalizedDecision.toUpperCase()}`,
-      'vendor_profile',
-      vendor.id,
-      parsed.data.notes
-    );
+      await createNotification(
+        vendor.user_id,
+        notifTitle,
+        parsed.data.notes || `Your verification status for ${vendor.business_name} is now ${normalizedDecision.replace(/_/g, ' ')}.`,
+        '/vendor/verification'
+      );
+      await writeAuditLog(
+        req.user!.id,
+        'admin',
+        `VENDOR_${normalizedDecision.toUpperCase()}`,
+        'vendor_profile',
+        vendor.id,
+        parsed.data.notes
+      );
+    });
     res.json({
       updated: true,
       verificationStatus: normalizedDecision,
@@ -3559,7 +3682,7 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/admin/vendors/:vendorId/subscription', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+  routes.post('/admin/vendors/:vendorId/subscription', requireAuth, requireRoles('admin'), async (req: AuthedRequest, res) => {
     const schema = z.object({
       planCode: z.enum(['basic', 'standard', 'premium']),
       status: z.enum(['active', 'cancelled', 'expired']).default('active'),
@@ -3570,7 +3693,7 @@ export function createApiRouter() {
       res.status(400).json({ error: 'Invalid subscription update.' });
       return;
     }
-    const vendor = db.prepare('SELECT id, user_id FROM vendor_profiles WHERE id = ?').get(req.params.vendorId) as
+    const vendor = await db.prepare('SELECT id, user_id FROM vendor_profiles WHERE id = ?').get(req.params.vendorId) as
       | { id: string; user_id: string }
       | undefined;
     if (!vendor) {
@@ -3583,25 +3706,27 @@ export function createApiRouter() {
         ? null
         : new Date(Date.now() + Math.max(1, parsed.data.months) * 30 * 24 * 60 * 60 * 1000).toISOString();
     const billingMonths = parsed.data.planCode === 'basic' ? 0 : ([1, 3, 6, 12].includes(parsed.data.months) ? parsed.data.months : 1);
-    db.prepare("UPDATE subscriptions SET status = 'cancelled' WHERE vendor_id = ? AND status = 'active'").run(vendor.id);
     const subId = `sub_${crypto.randomUUID().slice(0, 10)}`;
-    db.prepare(
-      `INSERT INTO subscriptions (id, vendor_id, plan_code, billing_months, status, starts_at, expires_at, auto_renew, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
-    ).run(subId, vendor.id, parsed.data.planCode, billingMonths, parsed.data.status, now, exp, now);
+    await db.transaction(async () => {
+      await db.prepare("UPDATE subscriptions SET status = 'cancelled' WHERE vendor_id = ? AND status = 'active'").run(vendor.id);
+      await db.prepare(
+        `INSERT INTO subscriptions (id, vendor_id, plan_code, billing_months, status, starts_at, expires_at, auto_renew, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
+      ).run(subId, vendor.id, parsed.data.planCode, billingMonths, parsed.data.status, now, exp, now);
 
-    writeAuditLog(req.user!.id, 'admin', 'ADMIN_SET_SUBSCRIPTION', 'vendor_profile', vendor.id, `${parsed.data.planCode}:${parsed.data.status}`);
+      await writeAuditLog(req.user!.id, 'admin', 'ADMIN_SET_SUBSCRIPTION', 'vendor_profile', vendor.id, `${parsed.data.planCode}:${parsed.data.status}`);
+    });
     res.json({ updated: true, subscriptionId: subId });
   });
 
-  router.post('/admin/payments/:orderId/status', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+  routes.post('/admin/payments/:orderId/status', requireAuth, requireRoles('admin'), async (req: AuthedRequest, res) => {
     const schema = z.object({ status: z.enum(['successful', 'failed', 'cancelled', 'refunded']) });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid payment status.' });
       return;
     }
-    const order = db.prepare('SELECT * FROM payment_orders WHERE id = ?').get(req.params.orderId) as
+    const order = await db.prepare('SELECT * FROM payment_orders WHERE id = ?').get(req.params.orderId) as
       | Record<string, unknown>
       | undefined;
     if (!order) {
@@ -3609,46 +3734,50 @@ export function createApiRouter() {
       return;
     }
     const now = new Date().toISOString();
-    db.prepare('UPDATE payment_orders SET status = ?, verified_at = ? WHERE id = ?').run(
-      parsed.data.status,
-      parsed.data.status === 'successful' ? now : order.verified_at ? String(order.verified_at) : null,
-      String(order.id)
-    );
-    if (parsed.data.status === 'successful') {
-      activateOrderEntitlement(order, now);
-    }
-    writeAuditLog(req.user!.id, 'admin', `PAYMENT_${parsed.data.status.toUpperCase()}`, 'payment_order', String(order.id), String(order.reference));
+    await db.transaction(async () => {
+      await db.prepare('UPDATE payment_orders SET status = ?, verified_at = ? WHERE id = ?').run(
+        parsed.data.status,
+        parsed.data.status === 'successful' ? now : order.verified_at ? String(order.verified_at) : null,
+        String(order.id)
+      );
+      if (parsed.data.status === 'successful') {
+        await activateOrderEntitlement(order, now);
+      }
+      await writeAuditLog(req.user!.id, 'admin', `PAYMENT_${parsed.data.status.toUpperCase()}`, 'payment_order', String(order.id), String(order.reference));
+    });
     res.json({ updated: true, status: parsed.data.status });
   });
 
-  router.post('/admin/properties/:propertyId/boost', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+  routes.post('/admin/properties/:propertyId/boost', requireAuth, requireRoles('admin'), async (req: AuthedRequest, res) => {
     const schema = z.object({ active: z.boolean() });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid boost toggle.' });
       return;
     }
-    const prop = db.prepare('SELECT id, vendor_id FROM properties WHERE id = ?').get(req.params.propertyId) as
+    const prop = await db.prepare('SELECT id, vendor_id FROM properties WHERE id = ?').get(req.params.propertyId) as
       | { id: string; vendor_id: string }
       | undefined;
     if (!prop) {
       res.status(404).json({ error: 'Property not found.' });
       return;
     }
-    db.prepare('UPDATE properties SET is_promoted = ?, promotion_tier = ? WHERE id = ?').run(
-      parsed.data.active ? 1 : 0,
-      parsed.data.active ? 'admin_boost' : null,
-      prop.id
-    );
-    if (!parsed.data.active) {
-      db.prepare("UPDATE property_promotions SET status = 'expired' WHERE property_id = ? AND status = 'active'").run(prop.id);
-    }
-    writeAuditLog(req.user!.id, 'admin', parsed.data.active ? 'BOOST_ACTIVATED' : 'BOOST_DEACTIVATED', 'property', prop.id, '');
+    await db.transaction(async () => {
+      await db.prepare('UPDATE properties SET is_promoted = ?, promotion_tier = ? WHERE id = ?').run(
+        parsed.data.active ? 1 : 0,
+        parsed.data.active ? 'admin_boost' : null,
+        prop.id
+      );
+      if (!parsed.data.active) {
+        await db.prepare("UPDATE property_promotions SET status = 'expired' WHERE property_id = ? AND status = 'active'").run(prop.id);
+      }
+      await writeAuditLog(req.user!.id, 'admin', parsed.data.active ? 'BOOST_ACTIVATED' : 'BOOST_DEACTIVATED', 'property', prop.id, '');
+    });
     res.json({ updated: true, active: parsed.data.active });
   });
 
-  router.get('/admin/support', requireAuth, requireRoles('admin'), (_req, res) => {
-    const rows = db.prepare('SELECT * FROM support_enquiries ORDER BY status = \'resolved\' ASC, created_at DESC LIMIT 60').all() as Record<string, unknown>[];
+  routes.get('/admin/support', requireAuth, requireRoles('admin'), async (_req, res) => {
+    const rows = await db.prepare('SELECT * FROM support_enquiries ORDER BY status = \'resolved\' ASC, created_at DESC LIMIT 60').all() as Record<string, unknown>[];
     res.json({
       enquiries: rows.map((r) => ({
         id: String(r.id),
@@ -3667,7 +3796,7 @@ export function createApiRouter() {
     });
   });
 
-  router.patch('/admin/support/:id', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+  routes.patch('/admin/support/:id', requireAuth, requireRoles('admin'), async (req: AuthedRequest, res) => {
     const schema = z.object({
       status: z.enum(['open', 'in_progress', 'resolved']),
       adminNote: z.string().trim().max(1000).optional(),
@@ -3677,31 +3806,33 @@ export function createApiRouter() {
       res.status(400).json({ error: 'Invalid support ticket update.' });
       return;
     }
-    const existing = db.prepare('SELECT * FROM support_enquiries WHERE id = ?').get(req.params.id) as Record<string, unknown> | undefined;
+    const existing = await db.prepare('SELECT * FROM support_enquiries WHERE id = ?').get(req.params.id) as Record<string, unknown> | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Support enquiry not found.' });
       return;
     }
-    db.prepare('UPDATE support_enquiries SET status = ?, admin_note = COALESCE(?, admin_note), updated_at = ? WHERE id = ?').run(
-      parsed.data.status,
-      parsed.data.adminNote ?? null,
-      new Date().toISOString(),
-      req.params.id
-    );
-    if (existing.user_id) {
-      createNotification(
-        String(existing.user_id),
-        `Support Ticket ${parsed.data.status.replace('_', ' ')}`,
-        `Your request "${String(existing.subject)}" has been updated by TREMP Support.`,
-        '/vendor/support'
+    await db.transaction(async () => {
+      await db.prepare('UPDATE support_enquiries SET status = ?, admin_note = COALESCE(?, admin_note), updated_at = ? WHERE id = ?').run(
+        parsed.data.status,
+        parsed.data.adminNote ?? null,
+        new Date().toISOString(),
+        req.params.id
       );
-    }
-    writeAuditLog(req.user!.id, 'admin', `SUPPORT_${parsed.data.status.toUpperCase()}`, 'support_enquiry', String(req.params.id), '');
+      if (existing.user_id) {
+        await createNotification(
+          String(existing.user_id),
+          `Support Ticket ${parsed.data.status.replace('_', ' ')}`,
+          `Your request "${String(existing.subject)}" has been updated by TREMP Support.`,
+          '/vendor/support'
+        );
+      }
+      await writeAuditLog(req.user!.id, 'admin', `SUPPORT_${parsed.data.status.toUpperCase()}`, 'support_enquiry', String(req.params.id), '');
+    });
     res.json({ updated: true });
   });
 
-  router.get('/admin/listings', requireAuth, requireRoles('admin'), (_req, res) => {
-    const rows = db
+  routes.get('/admin/listings', requireAuth, requireRoles('admin'), async (_req, res) => {
+    const rows = await db
       .prepare(
         `SELECT p.*, v.business_name as vendor_name, v.slug as vendor_slug, v.entity_type as vendor_entity_type,
                 v.verification_status as vendor_verification_status
@@ -3710,7 +3841,7 @@ export function createApiRouter() {
          ORDER BY p.status = 'pending_review' DESC, p.updated_at DESC`
       )
       .all() as Record<string, unknown>[];
-    const allLegalDocs = db
+    const allLegalDocs = await db
       .prepare('SELECT * FROM property_legal_documents ORDER BY created_at DESC')
       .all() as Record<string, unknown>[];
 
@@ -3737,7 +3868,7 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/admin/listings/:propertyId/legal-docs/review', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+  routes.post('/admin/listings/:propertyId/legal-docs/review', requireAuth, requireRoles('admin'), async (req: AuthedRequest, res) => {
     const schema = z.object({
       status: z.enum([
         'not_submitted',
@@ -3755,7 +3886,7 @@ export function createApiRouter() {
       res.status(400).json({ error: 'Invalid legal documentation status.' });
       return;
     }
-    const prop = db
+    const prop = await db
       .prepare(
         `SELECT p.id, p.title, p.vendor_id, v.user_id
          FROM properties p JOIN vendor_profiles v ON v.id = p.vendor_id
@@ -3767,28 +3898,30 @@ export function createApiRouter() {
       return;
     }
     const now = new Date().toISOString();
-    db.prepare('UPDATE property_legal_documents SET status = ?, reviewer_note = ? WHERE property_id = ?').run(
-      parsed.data.status,
-      parsed.data.note,
-      prop.id
-    );
-    db.prepare('UPDATE properties SET legal_doc_status = ?, legal_doc_note = ?, updated_at = ? WHERE id = ?').run(
-      parsed.data.status,
-      parsed.data.note,
-      now,
-      prop.id
-    );
-    createNotification(
-      prop.user_id,
-      'Property Legal Docs Updated',
-      `Legal documentation for "${prop.title}" is now marked "${parsed.data.status.replace(/_/g, ' ')}".${parsed.data.note ? ` Note: ${parsed.data.note}` : ''}`,
-      `/vendor/properties/${prop.id}/edit`
-    );
-    writeAuditLog(req.user!.id, 'admin', 'LEGAL_DOC_REVIEW', 'property', prop.id, `${parsed.data.status}${parsed.data.note ? `: ${parsed.data.note}` : ''}`);
+    await db.transaction(async () => {
+      await db.prepare('UPDATE property_legal_documents SET status = ?, reviewer_note = ? WHERE property_id = ?').run(
+        parsed.data.status,
+        parsed.data.note,
+        prop.id
+      );
+      await db.prepare('UPDATE properties SET legal_doc_status = ?, legal_doc_note = ?, updated_at = ? WHERE id = ?').run(
+        parsed.data.status,
+        parsed.data.note,
+        now,
+        prop.id
+      );
+      await createNotification(
+        prop.user_id,
+        'Property Legal Docs Updated',
+        `Legal documentation for "${prop.title}" is now marked "${parsed.data.status.replace(/_/g, ' ')}".${parsed.data.note ? ` Note: ${parsed.data.note}` : ''}`,
+        `/vendor/properties/${prop.id}/edit`
+      );
+      await writeAuditLog(req.user!.id, 'admin', 'LEGAL_DOC_REVIEW', 'property', prop.id, `${parsed.data.status}${parsed.data.note ? `: ${parsed.data.note}` : ''}`);
+    });
     res.json({ updated: true, legalDocStatus: parsed.data.status });
   });
 
-  router.post('/admin/listings/:propertyId/moderate', requireAuth, requireRoles('admin'), (req: AuthedRequest, res) => {
+  routes.post('/admin/listings/:propertyId/moderate', requireAuth, requireRoles('admin'), async (req: AuthedRequest, res) => {
     const schema = z.object({
       status: z.enum(['published', 'rejected', 'suspended']),
       note: z.string().trim().max(400).default(''),
@@ -3799,7 +3932,7 @@ export function createApiRouter() {
       res.status(400).json({ error: 'Invalid moderation action.' });
       return;
     }
-    const prop = db
+    const prop = await db
       .prepare(
         `SELECT p.id, p.title, p.vendor_id, v.user_id
          FROM properties p JOIN vendor_profiles v ON v.id = p.vendor_id
@@ -3812,49 +3945,51 @@ export function createApiRouter() {
       return;
     }
 
-    db.prepare(
-      `UPDATE properties SET status = ?, moderation_note = ?, is_featured = COALESCE(?, is_featured), updated_at = ? WHERE id = ?`
-    ).run(
-      parsed.data.status,
-      parsed.data.note,
-      parsed.data.isFeatured !== undefined ? (parsed.data.isFeatured ? 1 : 0) : null,
-      new Date().toISOString(),
-      prop.id
-    );
+    await db.transaction(async () => {
+      await db.prepare(
+        `UPDATE properties SET status = ?, moderation_note = ?, is_featured = COALESCE(?, is_featured), updated_at = ? WHERE id = ?`
+      ).run(
+        parsed.data.status,
+        parsed.data.note,
+        parsed.data.isFeatured !== undefined ? (parsed.data.isFeatured ? 1 : 0) : null,
+        new Date().toISOString(),
+        prop.id
+      );
 
-    createNotification(
-      prop.user_id,
-      `Listing ${parsed.data.status === 'published' ? 'Published' : parsed.data.status}`,
-      `${prop.title} was reviewed by TREMP Moderation.${parsed.data.note ? ` Note: ${parsed.data.note}` : ''}`,
-      '/vendor/properties'
-    );
-    writeAuditLog(
-      req.user!.id,
-      'admin',
-      `LISTING_${parsed.data.status.toUpperCase()}`,
-      'property',
-      prop.id,
-      parsed.data.note
-    );
+      await createNotification(
+        prop.user_id,
+        `Listing ${parsed.data.status === 'published' ? 'Published' : parsed.data.status}`,
+        `${prop.title} was reviewed by TREMP Moderation.${parsed.data.note ? ` Note: ${parsed.data.note}` : ''}`,
+        '/vendor/properties'
+      );
+      await writeAuditLog(
+        req.user!.id,
+        'admin',
+        `LISTING_${parsed.data.status.toUpperCase()}`,
+        'property',
+        prop.id,
+        parsed.data.note
+      );
+    });
     res.json({ updated: true, status: parsed.data.status });
   });
 
-  router.get('/admin/commercial', requireAuth, requireRoles('admin'), (_req, res) => {
-    const subscriptions = db
+  routes.get('/admin/commercial', requireAuth, requireRoles('admin'), async (_req, res) => {
+    const subscriptions = await db
       .prepare(
         `SELECT s.*, v.business_name
          FROM subscriptions s JOIN vendor_profiles v ON v.id = s.vendor_id
          ORDER BY s.created_at DESC LIMIT 40`
       )
       .all() as Record<string, unknown>[];
-    const orders = db
+    const orders = await db
       .prepare(
         `SELECT po.*, v.business_name
          FROM payment_orders po JOIN vendor_profiles v ON v.id = po.vendor_id
          ORDER BY po.created_at DESC LIMIT 40`
       )
       .all() as Record<string, unknown>[];
-    const promotions = db
+    const promotions = await db
       .prepare(
         `SELECT pp.*, p.title as property_title, v.business_name
          FROM property_promotions pp
@@ -3867,8 +4002,8 @@ export function createApiRouter() {
     res.json({ subscriptions, orders, promotions });
   });
 
-  router.get('/admin/audit-logs', requireAuth, requireRoles('admin'), (_req, res) => {
-    const logs = db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 60').all() as Record<string, unknown>[];
+  routes.get('/admin/audit-logs', requireAuth, requireRoles('admin'), async (_req, res) => {
+    const logs = await db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 60').all() as Record<string, unknown>[];
     res.json({
       logs: logs.map((l) => ({
         id: String(l.id),

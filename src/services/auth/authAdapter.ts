@@ -1,6 +1,7 @@
 import { AUTH_ADAPTER_MODE, type AuthAdapterMode } from './config';
 import { handleDemoRequest } from '../demo/demoApiRouter';
 import { resetDemoDatabase } from '../demo/demoDb';
+import { apiUrl } from '../apiBaseUrl';
 import type { PublicAccountRole, SubscriptionRecord, UserAccount, VendorProfile } from '../../shared/types';
 
 export interface RegisterPayload {
@@ -94,7 +95,7 @@ const apiAuthAdapter: AuthAdapter = {
     if (token && !headers.has('Authorization')) {
       headers.set('Authorization', `Bearer ${token}`);
     }
-    const res = await fetch(url, {
+    const res = await fetch(apiUrl(url), {
       ...options,
       headers,
       credentials: 'include',
